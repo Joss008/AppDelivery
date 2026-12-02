@@ -9,11 +9,16 @@ export const ROLES_USUARIO = {
   EMPRESA: 'EMPRESA',
 } as const;
 
-export type EstadoRepartidor = 'DISPONIBLE' | 'OCUPADO' | 'INACTIVO';
+export type EstadoRepartidor =
+  | 'DISPONIBLE'
+  | 'OCUPADO'
+  | 'FUERA_DE_TURNO'
+  | 'INACTIVO';
 
 export const ESTADOS_REPARTIDOR = {
   DISPONIBLE: 'DISPONIBLE',
   OCUPADO: 'OCUPADO',
+  FUERA_DE_TURNO: 'FUERA_DE_TURNO',
   INACTIVO: 'INACTIVO',
 } as const;
 
@@ -72,6 +77,12 @@ export interface LoginResponse {
   rol: RolUsuario;
 }
 
+export interface StoredAuthUser {
+  email: string;
+  nombre: string;
+  rol: RolUsuario;
+}
+
 export interface UsuarioResponse {
   id: number;
   nombre: string;
@@ -119,7 +130,7 @@ export interface EmpresaResponse {
 // =========================================================
 
 export interface CrearRepartidorRequest {
-  empresaId: number;
+  empresaId?: number | null;
   nombre: string;
   dni: string;
   telefono?: string;
@@ -139,8 +150,8 @@ export interface CambiarEstadoRepartidorRequest {
 
 export interface RepartidorResponse {
   id: number;
-  empresaId: number;
-  nombreComercialEmpresa: string;
+  empresaId: number | null;
+  nombreComercialEmpresa: string | null;
   nombre: string;
   dni: string;
   telefono: string | null;
@@ -151,6 +162,7 @@ export interface RepartidorResponse {
   ultimaLongitud?: number | null;
   ultimaUbicacionFecha?: string | null;
   gpsActivo?: boolean;
+  cambioPasswordObligatorio?: boolean | null;
 }
 
 // =========================================================

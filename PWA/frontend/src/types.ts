@@ -2,11 +2,16 @@
 // TIPOS DE DOMINIO Y CONTRATOS HTTP - PWA REPARTIDORES
 // =========================================================
 
-export type EstadoRepartidor = 'DISPONIBLE' | 'OCUPADO' | 'INACTIVO';
+export type EstadoRepartidor =
+  | 'DISPONIBLE'
+  | 'OCUPADO'
+  | 'FUERA_DE_TURNO'
+  | 'INACTIVO';
 
 export const ESTADOS_REPARTIDOR = {
   DISPONIBLE: 'DISPONIBLE',
   OCUPADO: 'OCUPADO',
+  FUERA_DE_TURNO: 'FUERA_DE_TURNO',
   INACTIVO: 'INACTIVO',
 } as const;
 
@@ -35,6 +40,7 @@ export interface ApiErrorResponse {
   timestamp?: string;
   status: number;
   error: string;
+  code?: string;
   message: string;
   campos?: Record<string, string>;
 }
@@ -44,10 +50,15 @@ export interface RepartidorLoginRequest {
   password: string;
 }
 
+export interface CambiarPasswordPwaRequest {
+  passwordActual: string;
+  passwordNueva: string;
+}
+
 export interface RepartidorResponse {
   id: number;
-  empresaId: number;
-  nombreComercialEmpresa: string;
+  empresaId?: number | null;
+  nombreComercialEmpresa?: string | null;
   nombre: string;
   dni: string;
   telefono: string | null;
@@ -57,6 +68,7 @@ export interface RepartidorResponse {
   ultimaLongitud?: number | null;
   ultimaUbicacionFecha?: string | null;
   gpsActivo?: boolean;
+  cambioPasswordObligatorio?: boolean;
 }
 
 export interface RepartidorLoginResponse {

@@ -42,27 +42,46 @@ public class EmpresaService {
 
     @Transactional
     public EmpresaResponse registrar(RegistroEmpresaRequest request) {
-        if (usuarioRepository.existsByEmail(request.getEmail())) {
+        boolean creadoPorAdmin = false;
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof Usuario actual) {
+            if (!esAdmin(actual)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Una cuenta de empresa no puede registrar nuevas empresas");
+            }
+            creadoPorAdmin = true;
+        } else if (authentication != null && !(authentication.getPrincipal() instanceof String)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "No tienes permisos para registrar empresas");
+        }
+
+        String emailNormalizado = request.getEmail().trim().toLowerCase();
+        if (usuarioRepository.existsByEmail(emailNormalizado)
+                || usuarioRepository.existsByEmail(request.getEmail().trim())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "El correo ya está registrado");
         }
 
         Rol rol = rolService.buscarPorNombre(ROL_EMPRESA);
 
+        // Si se registra públicamente, nace inactiva hasta que un ADMIN la apruebe
+        boolean activaInicialmente = creadoPorAdmin;
+
         Usuario usuario = new Usuario();
-        usuario.setNombre(request.getNombre());
-        usuario.setEmail(request.getEmail());
+        usuario.setNombre(request.getNombre().trim());
+        usuario.setEmail(emailNormalizado);
         usuario.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         usuario.setRol(rol);
-        usuario.setActivo(true);
+        usuario.setActivo(activaInicialmente);
+        usuario.setTokenVersion(0);
         usuario = usuarioRepository.save(usuario);
 
         Empresa empresa = new Empresa();
         empresa.setUsuario(usuario);
-        empresa.setNombreComercial(request.getNombreComercial());
-        empresa.setDireccion(request.getDireccion());
-        empresa.setTelefono(request.getTelefono());
-        empresa.setActivo(true);
+        empresa.setNombreComercial(request.getNombreComercial().trim());
+        empresa.setDireccion(request.getDireccion() != null ? request.getDireccion().trim() : null);
+        empresa.setTelefono(request.getTelefono() != null ? request.getTelefono().trim() : null);
+        empresa.setActivo(activaInicialmente);
         empresa = empresaRepository.save(empresa);
 
         return toResponse(empresa);
@@ -94,9 +113,9 @@ public class EmpresaService {
     public EmpresaResponse actualizar(Long id, ActualizarEmpresaRequest request) {
         Empresa empresa = cargarConPermisos(id);
 
-        empresa.setNombreComercial(request.nombreComercial());
-        empresa.setDireccion(request.direccion());
-        empresa.setTelefono(request.telefono());
+        empresa.setNombreComercial(request.nombreComercial().trim());
+        empresa.setDireccion(request.direccion() != null ? request.direccion().trim() : null);
+        empresa.setTelefono(request.telefono() != null ? request.telefono().trim() : null);
 
         empresa = empresaRepository.save(empresa);
         return toResponse(empresa);
@@ -114,8 +133,22 @@ public class EmpresaService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Empresa no encontrada"));
 
-        empresa.setActivo(request.activo());
+        boolean nuevoEstado = Boolean.TRUE.equals(request.activo());
+        empresa.setActivo(nuevoEstado);
         empresa = empresaRepository.save(empresa);
+
+        Usuario usuarioEmpresa = empresa.getUsuario();
+        if (usuarioEmpresa != null) {
+            usuarioEmpresa.setActivo(nuevoEstado);
+            if (!nuevoEstado) {
+                int tv = usuarioEmpresa.getTokenVersion() != null
+                        ? usuarioEmpresa.getTokenVersion()
+                        : 0;
+                usuarioEmpresa.setTokenVersion(tv + 1);
+            }
+            usuarioRepository.save(usuarioEmpresa);
+        }
+
         return toResponse(empresa);
     }
 

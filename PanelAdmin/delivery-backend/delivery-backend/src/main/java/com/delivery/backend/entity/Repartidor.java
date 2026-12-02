@@ -17,8 +17,8 @@ public class Repartidor {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "empresa_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "empresa_id")
     private Empresa empresa;
 
     @Column(nullable = false, length = 100)
@@ -48,6 +48,12 @@ public class Repartidor {
 
     @Column(name = "gps_activo", nullable = false)
     private Boolean gpsActivo = false;
+
+    @Column(name = "token_version", nullable = false)
+    private Integer tokenVersion = 0;
+
+    @Column(name = "cambio_password_obligatorio", nullable = false)
+    private Boolean cambioPasswordObligatorio = false;
 
     @Column(name = "fecha_registro", nullable = false, updatable = false)
     private LocalDateTime fechaRegistro;

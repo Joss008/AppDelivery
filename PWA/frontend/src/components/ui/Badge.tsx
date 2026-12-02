@@ -87,7 +87,8 @@ const REPARTIDOR_META: Record<
 > = {
   DISPONIBLE: { label: 'Disponible', tone: 'success' },
   OCUPADO: { label: 'En entrega', tone: 'info' },
-  INACTIVO: { label: 'Fuera de turno', tone: 'neutral' },
+  FUERA_DE_TURNO: { label: 'Fuera de turno', tone: 'neutral' },
+  INACTIVO: { label: 'Inactivo', tone: 'danger' },
 };
 
 export function RepartidorEstadoBadge({

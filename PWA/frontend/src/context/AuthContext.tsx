@@ -15,6 +15,7 @@ import {
   TOKEN_STORAGE_KEY,
 } from '../api';
 import type {
+  CambiarPasswordPwaRequest,
   EstadoRepartidor,
   RepartidorLoginRequest,
   RepartidorResponse,
@@ -23,8 +24,10 @@ import type {
 interface AuthContextValue {
   driver: RepartidorResponse | null;
   isAuthenticated: boolean;
+  mustChangePassword: boolean;
   isLoading: boolean;
   login: (payload: RepartidorLoginRequest) => Promise<RepartidorResponse>;
+  changePassword: (payload: CambiarPasswordPwaRequest) => Promise<RepartidorResponse>;
   logout: () => Promise<void>;
   refreshDriver: () => Promise<RepartidorResponse | null>;
   updateDriverState: (nextDriver: RepartidorResponse) => void;
@@ -74,16 +77,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setDriver(null);
       setIsLoading(false);
     };
+    const handlePasswordRequired = () => {
+      void refreshDriver();
+    };
     window.addEventListener('pwa:unauthorized', handleUnauthorized);
-    return () =>
+    window.addEventListener(
+      'pwa:password-change-required',
+      handlePasswordRequired
+    );
+    return () => {
       window.removeEventListener('pwa:unauthorized', handleUnauthorized);
-  }, []);
+      window.removeEventListener(
+        'pwa:password-change-required',
+        handlePasswordRequired
+      );
+    };
+  }, [refreshDriver]);
 
   const login = useCallback(async (payload: RepartidorLoginRequest) => {
     const response = await pwaAuthApi.login(payload);
     setDriver(response.repartidor);
     return response.repartidor;
   }, []);
+
+  const changePassword = useCallback(
+    async (payload: CambiarPasswordPwaRequest) => {
+      const response = await pwaAuthApi.cambiarPassword(payload);
+      setDriver(response.repartidor);
+      return response.repartidor;
+    },
+    []
+  );
 
   const logout = useCallback(async () => {
     await pwaAuthApi.logout();
@@ -105,9 +129,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       driver,
-      isAuthenticated: Boolean(driver && localStorage.getItem(TOKEN_STORAGE_KEY)),
+      isAuthenticated: Boolean(
+        driver && localStorage.getItem(TOKEN_STORAGE_KEY)
+      ),
+      mustChangePassword: Boolean(driver?.cambioPasswordObligatorio),
       isLoading,
       login,
+      changePassword,
       logout,
       refreshDriver,
       updateDriverState,
@@ -117,6 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       driver,
       isLoading,
       login,
+      changePassword,
       logout,
       refreshDriver,
       updateDriverState,

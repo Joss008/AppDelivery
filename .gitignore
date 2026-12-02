@@ -1,0 +1,28 @@
+# Entornos y secretos
+.env
+.env.*
+!.env.example
+
+# Credenciales de Firebase / Google Cloud / Certificados
+*firebase-adminsdk*.json
+*service-account*.json
+google-credentials*.json
+*.pem
+*.key
+*.p12
+*.jks
+
+# Dependencias y compilación
+node_modules/
+dist/
+dist-ssr/
+target/
+build/
+
+# Logs e IDEs
+*.log
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.iml

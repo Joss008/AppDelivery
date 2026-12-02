@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
@@ -31,5 +33,11 @@ public class AuthController {
     @GetMapping("/me")
     public ResponseEntity<UsuarioResponse> me() {
         return ResponseEntity.ok(authService.obtenerUsuarioActual());
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Map<String, Boolean>> logout() {
+        authService.logout();
+        return ResponseEntity.ok(Map.of("ok", true));
     }
 }

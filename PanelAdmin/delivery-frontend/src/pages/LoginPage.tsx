@@ -1,11 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { PackageCheck } from 'lucide-react';
 import { authApi, extractApiError } from '../api';
 import { Button, Input } from '../components/ui';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const pendingApproval = Boolean(
+    (location.state as { pendingApproval?: boolean } | null)?.pendingApproval
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -42,6 +46,15 @@ export function LoginPage() {
             </p>
           </div>
         </div>
+
+        {pendingApproval && !error && (
+          <div
+            role="status"
+            className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800"
+          >
+            Solicitud registrada correctamente. Tu cuenta de empresa quedará habilitada una vez que el administrador la apruebe.
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input

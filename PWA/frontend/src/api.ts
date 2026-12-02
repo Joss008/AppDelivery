@@ -1,8 +1,10 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { pwaQueryClient } from './queryClient';
 import type {
   AccionPedidoRequest,
   ApiErrorResponse,
   CambiarEstadoPedidoRequest,
+  CambiarPasswordPwaRequest,
   EstadoPedido,
   EstadoRepartidor,
   PedidoHistorialResponse,
@@ -18,6 +20,14 @@ export const API_BASE_URL =
 
 export const TOKEN_STORAGE_KEY = 'pwa_delivery_token';
 export const DRIVER_STORAGE_KEY = 'pwa_delivery_driver';
+export const FCM_TOKEN_STORAGE_KEY = 'pwa_delivery_fcm_token';
+
+export function clearPwaLocalSession(): void {
+  localStorage.removeItem(TOKEN_STORAGE_KEY);
+  localStorage.removeItem(DRIVER_STORAGE_KEY);
+  localStorage.removeItem(FCM_TOKEN_STORAGE_KEY);
+  pwaQueryClient.clear();
+}
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -41,14 +51,23 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiErrorResponse>) => {
-    if (error.response?.status === 401) {
-      const requestUrl = error.config?.url ?? '';
-      if (!requestUrl.includes('/auth/login')) {
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
-        localStorage.removeItem(DRIVER_STORAGE_KEY);
-        window.dispatchEvent(new CustomEvent('pwa:unauthorized'));
-      }
+    const status = error.response?.status;
+    const requestUrl = error.config?.url ?? '';
+
+    if (
+      status === 401 &&
+      !requestUrl.includes('/auth/login') &&
+      !requestUrl.includes('/pwa/auth/cambiar-password')
+    ) {
+      clearPwaLocalSession();
+      window.dispatchEvent(new CustomEvent('pwa:unauthorized'));
+    } else if (
+      status === 403 &&
+      error.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED'
+    ) {
+      window.dispatchEvent(new CustomEvent('pwa:password-change-required'));
     }
+
     return Promise.reject(error);
   }
 );
@@ -59,6 +78,7 @@ export function extractApiError(error: unknown): ApiErrorResponse {
       return {
         status: error.response.status,
         error: error.response.data.error || 'Error',
+        code: error.response.data.code,
         message:
           error.response.data.message ||
           'Ocurrió un error al procesar la solicitud.',
@@ -71,7 +91,7 @@ export function extractApiError(error: unknown): ApiErrorResponse {
         status: 0,
         error: 'Network Error',
         message:
-          'No se pudo conectar con el servidor central (http://localhost:8081). Verifica tu conexión.',
+          'No se pudo conectar con el servidor central. Verifica tu conexión.',
       };
     }
   }
@@ -99,6 +119,7 @@ export function saveStoredDriver(driver: RepartidorResponse): void {
 
 export const pwaAuthApi = {
   async login(payload: RepartidorLoginRequest): Promise<RepartidorLoginResponse> {
+    pwaQueryClient.clear();
     const { data } = await apiClient.post<RepartidorLoginResponse>(
       '/pwa/auth/login',
       payload
@@ -114,14 +135,25 @@ export const pwaAuthApi = {
     return data;
   },
 
+  async cambiarPassword(
+    payload: CambiarPasswordPwaRequest
+  ): Promise<RepartidorLoginResponse> {
+    const { data } = await apiClient.post<RepartidorLoginResponse>(
+      '/pwa/auth/cambiar-password',
+      payload
+    );
+    localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+    saveStoredDriver(data.repartidor);
+    return data;
+  },
+
   async logout(): Promise<void> {
     try {
       await apiClient.post('/pwa/auth/logout');
     } catch {
       // Ignorar fallos de red al cerrar sesión local
     } finally {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-      localStorage.removeItem(DRIVER_STORAGE_KEY);
+      clearPwaLocalSession();
     }
   },
 };
@@ -210,5 +242,17 @@ export const pwaPedidosApi = {
       `/pedidos/${id}/historial`
     );
     return data;
+  },
+};
+
+export const pwaFcmApi = {
+  async registrarToken(token: string, dispositivo?: string): Promise<void> {
+    await apiClient.post('/pwa/fcm/token', { token, dispositivo });
+  },
+
+  async eliminarToken(token?: string): Promise<void> {
+    await apiClient.delete('/pwa/fcm/token', {
+      params: token ? { token } : undefined,
+    });
   },
 };

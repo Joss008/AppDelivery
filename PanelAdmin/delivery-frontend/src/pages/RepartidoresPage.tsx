@@ -2,9 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MapPin, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
-  empresasApi,
   extractApiError,
-  getStoredUser,
   repartidoresApi,
 } from '../api';
 import { PageHeader } from '../components/layout/PageHeader';
@@ -26,20 +24,18 @@ import type {
 const ESTADO_OPTIONS: { value: EstadoRepartidor; label: string }[] = [
   { value: 'DISPONIBLE', label: 'Disponible' },
   { value: 'OCUPADO', label: 'Ocupado' },
+  { value: 'FUERA_DE_TURNO', label: 'Fuera de turno' },
   { value: 'INACTIVO', label: 'Inactivo' },
 ];
 
 export function RepartidoresPage() {
   const queryClient = useQueryClient();
-  const user = getStoredUser();
-  const isAdmin = user?.rol === 'ADMIN';
 
   const [search, setSearch] = useState('');
   const [estadoFilter, setEstadoFilter] = useState<string>('TODOS');
 
   // Crear repartidor
   const [createOpen, setCreateOpen] = useState(false);
-  const [empresaId, setEmpresaId] = useState<string>('');
   const [nombre, setNombre] = useState('');
   const [dni, setDni] = useState('');
   const [telefono, setTelefono] = useState('');
@@ -70,13 +66,6 @@ export function RepartidoresPage() {
     queryKey: ['repartidores'],
     queryFn: () => repartidoresApi.listar(),
   });
-
-  const empresasQuery = useQuery({
-    queryKey: ['empresas'],
-    queryFn: () => empresasApi.listar(),
-  });
-
-  const empresas = empresasQuery.data ?? [];
 
   const crearMutation = useMutation({
     mutationFn: repartidoresApi.crear,
@@ -145,8 +134,6 @@ export function RepartidoresPage() {
   });
 
   const openCreateModal = () => {
-    const defaultEmpresaId = empresas[0]?.id ? String(empresas[0].id) : '';
-    setEmpresaId(defaultEmpresaId);
     setNombre('');
     setDni('');
     setTelefono('');
@@ -173,14 +160,7 @@ export function RepartidoresPage() {
     setCreateError(null);
     setCreateFields({});
 
-    const resolvedEmpresaId = Number(empresaId || empresas[0]?.id);
-    if (!resolvedEmpresaId) {
-      setCreateError('Debes seleccionar una empresa válida.');
-      return;
-    }
-
     crearMutation.mutate({
-      empresaId: resolvedEmpresaId,
       nombre: nombre.trim(),
       dni: dni.trim(),
       telefono: telefono.trim() || undefined,
@@ -215,8 +195,7 @@ export function RepartidoresPage() {
     return (
       r.nombre.toLowerCase().includes(term) ||
       r.dni.toLowerCase().includes(term) ||
-      (r.telefono ?? '').toLowerCase().includes(term) ||
-      r.nombreComercialEmpresa.toLowerCase().includes(term)
+      (r.telefono ?? '').toLowerCase().includes(term)
     );
   });
 
@@ -231,7 +210,7 @@ export function RepartidoresPage() {
     },
     {
       key: 'nombre',
-      header: 'Repartidor',
+      header: 'Repartidor externo',
       render: (item) => (
         <div>
           <p className="font-medium text-slate-900">{item.nombre}</p>
@@ -241,19 +220,6 @@ export function RepartidoresPage() {
         </div>
       ),
     },
-    ...(isAdmin
-      ? [
-          {
-            key: 'empresa',
-            header: 'Empresa',
-            render: (item: RepartidorResponse) => (
-              <span className="text-slate-700">
-                {item.nombreComercialEmpresa}
-              </span>
-            ),
-          },
-        ]
-      : []),
     {
       key: 'telefono',
       header: 'Teléfono',
@@ -353,7 +319,7 @@ export function RepartidoresPage() {
     <div className="space-y-6">
       <PageHeader
         title="Repartidores"
-        description="Administra el padrón de repartidores, su disponibilidad operativa y datos de contacto."
+        description="Administra el padrón de repartidores independientes de la plataforma, su disponibilidad y acceso a la PWA."
         actions={
           <Button
             variant="primary"
@@ -370,7 +336,7 @@ export function RepartidoresPage() {
         <div className="sm:col-span-2">
           <Input
             label="Buscar repartidor"
-            placeholder="Nombre, DNI, teléfono o empresa..."
+            placeholder="Nombre, DNI o teléfono..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             leftAdornment={<Search className="h-4 w-4" strokeWidth={1.75} />}
@@ -393,7 +359,7 @@ export function RepartidoresPage() {
         keyExtractor={(item) => item.id}
         loading={repartidoresQuery.isLoading}
         emptyTitle="No hay repartidores para mostrar"
-        emptyDescription="Registra un repartidor para poder asignarlo a los pedidos."
+        emptyDescription="Registra un repartidor para habilitar su acceso operativo."
         emptyAction={
           <Button size="sm" variant="primary" onClick={openCreateModal}>
             Registrar repartidor
@@ -428,21 +394,6 @@ export function RepartidoresPage() {
           onSubmit={handleCreateSubmit}
           className="space-y-4"
         >
-          {isAdmin && (
-            <Select
-              label="Empresa asignada"
-              value={empresaId}
-              onChange={(e) => setEmpresaId(e.target.value)}
-              options={empresas.map((emp) => ({
-                value: emp.id,
-                label: `${emp.nombreComercial} (#${emp.id})`,
-              }))}
-              placeholder="Selecciona una empresa"
-              error={createFields.empresaId}
-              required
-            />
-          )}
-
           <Input
             label="Nombre completo"
             placeholder="Carlos Mendoza"
@@ -471,10 +422,10 @@ export function RepartidoresPage() {
           </div>
 
           <Input
-            label="Contraseña de acceso PWA (opcional)"
+            label="Contraseña temporal PWA (opcional)"
             type="password"
-            placeholder="Dejar en blanco para usar su DNI como clave inicial"
-            helperText="El repartidor iniciará sesión en la PWA con su teléfono o DNI y esta contraseña."
+            placeholder="Dejar en blanco para usar su DNI como clave temporal"
+            helperText="En su primer inicio de sesión en la PWA, el sistema le obligará a crear una contraseña personal nueva."
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             error={createFields.password}

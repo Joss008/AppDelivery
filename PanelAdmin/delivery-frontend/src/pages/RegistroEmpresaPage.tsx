@@ -31,7 +31,10 @@ export function RegistroEmpresaPage() {
         telefono: telefono.trim() || undefined,
         direccion: direccion.trim() || undefined,
       });
-      navigate('/login', { replace: true });
+      navigate('/login', {
+        replace: true,
+        state: { pendingApproval: true },
+      });
     } catch (err) {
       const apiErr = extractApiError(err);
       setError(apiErr.message);

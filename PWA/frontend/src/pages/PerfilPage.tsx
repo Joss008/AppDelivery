@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Bell,
+  BellOff,
   Building2,
   CreditCard,
   IdCard,
@@ -18,6 +20,7 @@ import {
 } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useGeo } from '../context/GeoContext';
+import { useNotifications } from '../context/NotificationContext';
 import type { EstadoRepartidor } from '../types';
 
 const ESTADOS_DISPONIBILIDAD: {
@@ -31,14 +34,9 @@ const ESTADOS_DISPONIBILIDAD: {
     desc: 'Listo para recibir nuevos pedidos',
   },
   {
-    value: 'OCUPADO',
-    label: 'Ocupado',
-    desc: 'Realizando una entrega activa',
-  },
-  {
-    value: 'INACTIVO',
+    value: 'FUERA_DE_TURNO',
     label: 'Fuera de turno',
-    desc: 'Pausa operativa temporal',
+    desc: 'Pausa operativa temporal sin cerrar tu cuenta',
   },
 ];
 
@@ -49,6 +47,16 @@ function formatCurrency(amount: number): string {
 export function PerfilPage() {
   const { driver, logout, changeDriverEstado } = useAuth();
   const { isTracking, lastLocation, stopTracking } = useGeo();
+  const {
+    isConfigured,
+    isSupported,
+    permission,
+    fcmToken,
+    isRegistering,
+    error: notifError,
+    enableNotifications,
+    disableNotifications,
+  } = useNotifications();
 
   const [statusLoading, setStatusLoading] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -82,6 +90,7 @@ export function PerfilPage() {
   };
 
   const handleLogout = async () => {
+    await disableNotifications();
     if (isTracking) {
       await stopTracking();
     }
@@ -110,10 +119,10 @@ export function PerfilPage() {
           <div className="flex items-center justify-between py-1">
             <span className="inline-flex items-center gap-2 text-slate-500">
               <Building2 className="h-4 w-4 text-slate-400" strokeWidth={1.8} />
-              Empresa afiliada
+              Modalidad
             </span>
             <span className="font-semibold text-slate-900">
-              {driver.nombreComercialEmpresa}
+              {driver.nombreComercialEmpresa || 'Repartidor externo independiente'}
             </span>
           </div>
 
@@ -187,6 +196,15 @@ export function PerfilPage() {
             Este estado es visible en tiempo real desde el Panel Administrativo.
           </p>
         </div>
+
+        {driver.estado === 'OCUPADO' && (
+          <div
+            role="status"
+            className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800"
+          >
+            Tienes una entrega activa en curso. Al completarla o liberarla podrás cambiar nuevamente tu disponibilidad.
+          </div>
+        )}
 
         {statusError && (
           <div
@@ -264,6 +282,61 @@ export function PerfilPage() {
         >
           {isTracking ? 'Activo' : 'Inactivo'}
         </span>
+      </section>
+
+      {/* Notificaciones Push (FCM) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            {fcmToken ? (
+              <Bell className="h-4.5 w-4.5 text-blue-600" strokeWidth={2} />
+            ) : (
+              <BellOff className="h-4.5 w-4.5 text-slate-400" strokeWidth={2} />
+            )}
+            <div>
+              <p className="text-xs font-semibold text-slate-900">
+                Notificaciones Push (FCM)
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {!isSupported
+                  ? 'Navegador sin soporte para notificaciones push'
+                  : !isConfigured
+                    ? 'Pendiente configurar credenciales Firebase (.env)'
+                    : fcmToken
+                      ? 'Activadas para nuevos pedidos'
+                      : permission === 'denied'
+                        ? 'Permiso bloqueado en el navegador'
+                        : 'Desactivadas en este dispositivo'}
+              </p>
+            </div>
+          </div>
+
+          {isSupported && isConfigured && (
+            <Button
+              variant={fcmToken ? 'secondary' : 'primary'}
+              size="sm"
+              disabled={isRegistering || permission === 'denied'}
+              onClick={() =>
+                void (fcmToken ? disableNotifications() : enableNotifications())
+              }
+            >
+              {isRegistering
+                ? 'Conectando...'
+                : fcmToken
+                  ? 'Desactivar'
+                  : 'Activar'}
+            </Button>
+          )}
+        </div>
+
+        {notifError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+          >
+            {notifError}
+          </div>
+        )}
       </section>
 
       {/* Cerrar sesión */}

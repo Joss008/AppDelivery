@@ -25,7 +25,11 @@ import {
   Table,
   type TableColumn,
 } from '../components/ui';
-import type { PedidoResponse, RepartidorResponse } from '../types';
+import type {
+  EmpresaResponse,
+  PedidoResponse,
+  RepartidorResponse,
+} from '../types';
 
 function formatCurrency(value: number): string {
   return new Intl.NumberFormat('es-PE', {
@@ -59,6 +63,7 @@ export function DashboardPage() {
   const pedidosQuery = useQuery({
     queryKey: ['pedidos'],
     queryFn: () => pedidosApi.listar(),
+    enabled: !isAdmin,
   });
 
   const repartidoresQuery = useQuery({
@@ -84,7 +89,11 @@ export function DashboardPage() {
   const repartidoresDisponibles = repartidores.filter(
     (r) => r.estado === 'DISPONIBLE'
   );
+  const repartidoresOcupados = repartidores.filter(
+    (r) => r.estado === 'OCUPADO'
+  );
   const empresasActivas = empresas.filter((e) => e.activo);
+  const empresasInactivas = empresas.filter((e) => !e.activo);
 
   const importeTotalEntregado = pedidosEntregados.reduce(
     (acc, item) => acc + (Number(item.importe) || 0),
@@ -100,16 +109,61 @@ export function DashboardPage() {
     .slice(0, 6);
 
   const handleRefreshAll = () => {
-    void pedidosQuery.refetch();
+    if (!isAdmin) {
+      void pedidosQuery.refetch();
+    }
     void repartidoresQuery.refetch();
     void empresasQuery.refetch();
     void meQuery.refetch();
   };
 
   const isRefreshing =
-    pedidosQuery.isFetching ||
+    (!isAdmin && pedidosQuery.isFetching) ||
     repartidoresQuery.isFetching ||
     empresasQuery.isFetching;
+
+  const empresaColumns: TableColumn<EmpresaResponse>[] = [
+    {
+      key: 'id',
+      header: 'ID',
+      numeric: true,
+      render: (item) => (
+        <span className="font-medium text-slate-900">#{item.id}</span>
+      ),
+    },
+    {
+      key: 'nombreComercial',
+      header: 'Empresa',
+      render: (item) => (
+        <div>
+          <p className="font-medium text-slate-900">{item.nombreComercial}</p>
+          <p className="text-xs text-slate-500">
+            {item.direccion || 'Sin dirección registrada'}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: 'responsable',
+      header: 'Responsable / Correo',
+      render: (item) => (
+        <div>
+          <p className="text-slate-800">{item.nombre}</p>
+          <p className="text-xs text-slate-500">{item.email}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'estado',
+      header: 'Estado',
+      align: 'right',
+      render: (item) => (
+        <Badge tone={item.activo ? 'success' : 'danger'} dot>
+          {item.activo ? 'Activa' : 'Inactiva'}
+        </Badge>
+      ),
+    },
+  ];
 
   const pedidoColumns: TableColumn<PedidoResponse>[] = [
     {
@@ -188,7 +242,7 @@ export function DashboardPage() {
   const repartidorColumns: TableColumn<RepartidorResponse>[] = [
     {
       key: 'nombre',
-      header: 'Repartidor',
+      header: 'Repartidor externo',
       render: (item) => (
         <div>
           <p className="font-medium text-slate-900">{item.nombre}</p>
@@ -198,19 +252,6 @@ export function DashboardPage() {
         </div>
       ),
     },
-    ...(isAdmin
-      ? [
-          {
-            key: 'empresa',
-            header: 'Empresa',
-            render: (item: RepartidorResponse) => (
-              <span className="text-xs text-slate-600">
-                {item.nombreComercialEmpresa}
-              </span>
-            ),
-          },
-        ]
-      : []),
     {
       key: 'estado',
       header: 'Estado',
@@ -225,7 +266,7 @@ export function DashboardPage() {
         title={`Hola, ${meQuery.data?.nombre ?? storedUser?.nombre ?? 'Operador'}`}
         description={
           isAdmin
-            ? 'Supervisión global de empresas, repartidores y pedidos en curso.'
+            ? 'Administración global de empresas afiliadas, padrón de repartidores, reclamos y alertas.'
             : `Gestión operativa de ${empresas[0]?.nombreComercial ?? 'tu empresa'}.`
         }
         actions={
@@ -239,13 +280,19 @@ export function DashboardPage() {
             >
               Actualizar
             </Button>
-            <Link to="/pedidos">
+            <Link to={isAdmin ? '/empresas' : '/pedidos'}>
               <Button
                 variant="primary"
                 size="md"
-                leftIcon={<Plus className="h-4 w-4" strokeWidth={2} />}
+                leftIcon={
+                  isAdmin ? (
+                    <Building2 className="h-4 w-4" strokeWidth={2} />
+                  ) : (
+                    <Plus className="h-4 w-4" strokeWidth={2} />
+                  )
+                }
               >
-                Gestionar pedidos
+                {isAdmin ? 'Administrar empresas' : 'Gestionar pedidos'}
               </Button>
             </Link>
           </>
@@ -254,61 +301,106 @@ export function DashboardPage() {
 
       {/* Resumen operativo en tira estructurada */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-        <div className="p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Pedidos en curso</span>
-            <ClipboardList className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
-            {pedidosQuery.isLoading ? '—' : pedidosActivos.length}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            De {pedidos.length} pedidos registrados
-          </p>
-        </div>
-
-        <div className="p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Pedidos entregados</span>
-            <UserCheck className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
-            {pedidosQuery.isLoading ? '—' : pedidosEntregados.length}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            Total facturado: {formatCurrency(importeTotalEntregado)}
-          </p>
-        </div>
-
-        <div className="p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Repartidores disponibles</span>
-            <Truck className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
-            {repartidoresQuery.isLoading ? '—' : repartidoresDisponibles.length}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            Flota total: {repartidores.length} repartidores
-          </p>
-        </div>
-
-        <div className="p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>{isAdmin ? 'Empresas activas' : 'Estado de cuenta'}</span>
-            <Building2 className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
-          </div>
-          {isAdmin ? (
-            <>
+        {isAdmin ? (
+          <>
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Empresas activas</span>
+                <Building2 className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
               <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
                 {empresasQuery.isLoading ? '—' : empresasActivas.length}
               </p>
               <p className="mt-1 text-xs text-slate-500 tabular-nums">
                 De {empresas.length} empresas registradas
               </p>
-            </>
-          ) : (
-            <>
+            </div>
+
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Empresas inactivas</span>
+                <Building2 className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
+              <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
+                {empresasQuery.isLoading ? '—' : empresasInactivas.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Cuentas desactivadas o suspendidas
+              </p>
+            </div>
+
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Repartidores disponibles</span>
+                <Truck className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
+              <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
+                {repartidoresQuery.isLoading ? '—' : repartidoresDisponibles.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Flota total: {repartidores.length} repartidores
+              </p>
+            </div>
+
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Repartidores ocupados</span>
+                <UserCheck className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
+              <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
+                {repartidoresQuery.isLoading ? '—' : repartidoresOcupados.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                En servicio activo actualmente
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Pedidos en curso</span>
+                <ClipboardList className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
+              <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
+                {pedidosQuery.isLoading ? '—' : pedidosActivos.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                De {pedidos.length} pedidos registrados
+              </p>
+            </div>
+
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Pedidos entregados</span>
+                <UserCheck className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
+              <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
+                {pedidosQuery.isLoading ? '—' : pedidosEntregados.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Total facturado: {formatCurrency(importeTotalEntregado)}
+              </p>
+            </div>
+
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Repartidores disponibles</span>
+                <Truck className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
+              <p className="mt-2 text-2xl font-semibold text-slate-900 tabular-nums">
+                {repartidoresQuery.isLoading ? '—' : repartidoresDisponibles.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                Flota total: {repartidores.length} repartidores
+              </p>
+            </div>
+
+            <div className="p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Estado de cuenta</span>
+                <Building2 className="h-4 w-4 text-slate-400" strokeWidth={1.75} />
+              </div>
               <div className="mt-2.5">
                 <Badge
                   tone={empresas[0]?.activo !== false ? 'success' : 'danger'}
@@ -320,57 +412,95 @@ export function DashboardPage() {
               <p className="mt-2 text-xs text-slate-500 truncate">
                 {empresas[0]?.nombreComercial ?? storedUser?.email}
               </p>
-            </>
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Contenido en 2 columnas asimétricas */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
         <div className="xl:col-span-2 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Pedidos recientes
-            </h3>
-            <Link
-              to="/pedidos"
-              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
-            >
-              Ver todos los pedidos
-              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </Link>
-          </div>
+          {isAdmin ? (
+            <>
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Empresas registradas
+                </h3>
+                <Link
+                  to="/empresas"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
+                >
+                  Ver todas las empresas
+                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Link>
+              </div>
 
-          <Table
-            data={recentPedidos}
-            columns={pedidoColumns}
-            keyExtractor={(item) => item.id}
-            loading={pedidosQuery.isLoading}
-            skeletonRows={4}
-            emptyTitle="Aún no hay pedidos registrados"
-            emptyDescription="Crea tu primer pedido desde el módulo de Pedidos para comenzar el despacho."
-            emptyAction={
-              <Link to="/pedidos">
-                <Button size="sm" variant="primary">
-                  Ir a Pedidos
-                </Button>
-              </Link>
-            }
-          />
+              <Table
+                data={empresas.slice(0, 6)}
+                columns={empresaColumns}
+                keyExtractor={(item) => item.id}
+                loading={empresasQuery.isLoading}
+                skeletonRows={4}
+                emptyTitle="Aún no hay empresas registradas"
+                emptyDescription="Registra una empresa afiliada desde el módulo de Empresas."
+                emptyAction={
+                  <Link to="/empresas">
+                    <Button size="sm" variant="primary">
+                      Ir a Empresas
+                    </Button>
+                  </Link>
+                }
+              />
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Pedidos recientes
+                </h3>
+                <Link
+                  to="/pedidos"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
+                >
+                  Ver todos los pedidos
+                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </Link>
+              </div>
+
+              <Table
+                data={recentPedidos}
+                columns={pedidoColumns}
+                keyExtractor={(item) => item.id}
+                loading={pedidosQuery.isLoading}
+                skeletonRows={4}
+                emptyTitle="Aún no hay pedidos registrados"
+                emptyDescription="Crea tu primer pedido desde el módulo de Pedidos para comenzar el despacho."
+                emptyAction={
+                  <Link to="/pedidos">
+                    <Button size="sm" variant="primary">
+                      Ir a Pedidos
+                    </Button>
+                  </Link>
+                }
+              />
+            </>
+          )}
         </div>
 
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900">
-              Estado de repartidores
+              Repartidores en plataforma
             </h3>
-            <Link
-              to="/repartidores"
-              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
-            >
-              Administrar flota
-              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </Link>
+            {isAdmin && (
+              <Link
+                to="/repartidores"
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
+              >
+                Administrar repartidores
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </Link>
+            )}
           </div>
 
           <Table
@@ -379,14 +509,20 @@ export function DashboardPage() {
             keyExtractor={(item) => item.id}
             loading={repartidoresQuery.isLoading}
             skeletonRows={4}
-            emptyTitle="Sin repartidores registrados"
-            emptyDescription="Registra repartidores para asignarlos a las entregas."
+            emptyTitle="Sin repartidores disponibles"
+            emptyDescription={
+              isAdmin
+                ? 'Registra repartidores externos para que puedan tomar pedidos desde la PWA.'
+                : 'Aún no hay repartidores externos activos en la plataforma.'
+            }
             emptyAction={
-              <Link to="/repartidores">
-                <Button size="sm" variant="secondary">
-                  Registrar repartidor
-                </Button>
-              </Link>
+              isAdmin ? (
+                <Link to="/repartidores">
+                  <Button size="sm" variant="secondary">
+                    Registrar repartidor
+                  </Button>
+                </Link>
+              ) : undefined
             }
           />
         </div>

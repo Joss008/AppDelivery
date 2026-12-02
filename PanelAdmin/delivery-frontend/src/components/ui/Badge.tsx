@@ -82,7 +82,8 @@ const REPARTIDOR_TONE_MAP: Record<
 > = {
   DISPONIBLE: { tone: 'success', label: 'Disponible' },
   OCUPADO: { tone: 'warning', label: 'Ocupado' },
-  INACTIVO: { tone: 'neutral', label: 'Inactivo' },
+  FUERA_DE_TURNO: { tone: 'neutral', label: 'Fuera de turno' },
+  INACTIVO: { tone: 'danger', label: 'Inactivo' },
 };
 
 export function RepartidorEstadoBadge({

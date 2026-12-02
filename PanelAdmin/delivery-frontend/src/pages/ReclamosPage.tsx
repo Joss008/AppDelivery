@@ -1,7 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, RefreshCw } from 'lucide-react';
-import { extractApiError, pedidosApi, reclamosApi } from '../api';
+import {
+  extractApiError,
+  getStoredUser,
+  pedidosApi,
+  reclamosApi,
+} from '../api';
 import { PageHeader } from '../components/layout/PageHeader';
 import {
   Badge,
@@ -25,6 +30,8 @@ const ESTADOS_RECLAMO: { value: EstadoReclamo; label: string }[] = [
 
 export function ReclamosPage() {
   const queryClient = useQueryClient();
+  const user = getStoredUser();
+  const isAdmin = user?.rol === 'ADMIN';
 
   const [createOpen, setCreateOpen] = useState(false);
   const [pedidoId, setPedidoId] = useState('');
@@ -41,18 +48,13 @@ export function ReclamosPage() {
 
   const reclamosQuery = useQuery({
     queryKey: ['reclamos'],
-    queryFn: async () => {
-      try {
-        return await reclamosApi.listar();
-      } catch {
-        return [] as ReclamoResponse[];
-      }
-    },
+    queryFn: () => reclamosApi.listar(),
   });
 
   const pedidosQuery = useQuery({
     queryKey: ['pedidos'],
     queryFn: () => pedidosApi.listar(),
+    enabled: !isAdmin,
   });
 
   const crearMutation = useMutation({
@@ -185,7 +187,11 @@ export function ReclamosPage() {
     <div className="space-y-6">
       <PageHeader
         title="Reclamos e incidencias"
-        description="Registra incidencias asociadas a pedidos y gestiona el estado de su resolución."
+        description={
+          isAdmin
+            ? 'Supervisa y atiende las incidencias reportadas sobre los pedidos de la plataforma.'
+            : 'Registra incidencias asociadas a tus pedidos y gestiona el estado de su resolución.'
+        }
         actions={
           <>
             <Button
@@ -196,17 +202,19 @@ export function ReclamosPage() {
             >
               Actualizar
             </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setPedidoId(pedidos[0] ? String(pedidos[0].id) : '');
-                setCreateError(null);
-                setCreateOpen(true);
-              }}
-              leftIcon={<Plus className="h-4 w-4" strokeWidth={2} />}
-            >
-              Registrar reclamo
-            </Button>
+            {!isAdmin && (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setPedidoId(pedidos[0] ? String(pedidos[0].id) : '');
+                  setCreateError(null);
+                  setCreateOpen(true);
+                }}
+                leftIcon={<Plus className="h-4 w-4" strokeWidth={2} />}
+              >
+                Registrar reclamo
+              </Button>
+            )}
           </>
         }
       />

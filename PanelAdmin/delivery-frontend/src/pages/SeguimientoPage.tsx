@@ -1,14 +1,17 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ExternalLink,
   LocateFixed,
   MapPin,
+  Navigation,
   Plus,
+  Radio,
   RefreshCw,
 } from 'lucide-react';
 import {
   extractApiError,
+  getStoredUser,
   pedidosApi,
   repartidoresApi,
   ubicacionesApi,
@@ -19,11 +22,17 @@ import {
   Button,
   Input,
   Modal,
+  PedidoEstadoBadge,
+  RepartidorEstadoBadge,
   Select,
   Table,
   type TableColumn,
 } from '../components/ui';
-import type { UbicacionResponse } from '../types';
+import type {
+  PedidoResponse,
+  RepartidorResponse,
+  UbicacionResponse,
+} from '../types';
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -39,13 +48,32 @@ function formatDateTime(iso: string | null | undefined): string {
   }).format(date);
 }
 
+function isPedidoFinalizado(pedido: PedidoResponse): boolean {
+  return (
+    pedido.estado === 'ENTREGADO' ||
+    pedido.estado === 'CANCELADO' ||
+    pedido.estado === 'RECHAZADO'
+  );
+}
+
+interface MapFocusPoint {
+  id?: number;
+  latitud: number;
+  longitud: number;
+  titulo: string;
+  subtitulo: string;
+  fecha?: string | null;
+}
+
 export function SeguimientoPage() {
   const queryClient = useQueryClient();
+  const user = getStoredUser();
+  const isAdmin = user?.rol === 'ADMIN';
 
   const [selectedPedidoId, setSelectedPedidoId] = useState<string>('');
   const [selectedRepartidorId, setSelectedRepartidorId] = useState<string>('');
-  const [focusedLocation, setFocusedLocation] =
-    useState<UbicacionResponse | null>(null);
+  const [focusedPoint, setFocusedPoint] = useState<MapFocusPoint | null>(null);
+  const [liveRefresh, setLiveRefresh] = useState<boolean>(true);
 
   // Modal: Registrar ubicación
   const [createOpen, setCreateOpen] = useState(false);
@@ -57,14 +85,18 @@ export function SeguimientoPage() {
   const [createError, setCreateError] = useState<string | null>(null);
   const [createFields, setCreateFields] = useState<Record<string, string>>({});
 
+  const refetchInterval = liveRefresh ? 10_000 : false;
+
   const pedidosQuery = useQuery({
     queryKey: ['pedidos'],
     queryFn: () => pedidosApi.listar(),
+    refetchInterval,
   });
 
   const repartidoresQuery = useQuery({
     queryKey: ['repartidores'],
     queryFn: () => repartidoresApi.listar(),
+    refetchInterval,
   });
 
   const ubicacionesQuery = useQuery({
@@ -84,13 +116,23 @@ export function SeguimientoPage() {
       }
       return ubicacionesApi.listar();
     },
+    refetchInterval,
   });
 
   const crearMutation = useMutation({
     mutationFn: ubicacionesApi.crear,
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['ubicaciones'] });
-      setFocusedLocation(created);
+      void queryClient.invalidateQueries({ queryKey: ['pedidos'] });
+      void queryClient.invalidateQueries({ queryKey: ['repartidores'] });
+      setFocusedPoint({
+        id: created.id,
+        latitud: Number(created.latitud),
+        longitud: Number(created.longitud),
+        titulo: `${created.nombreRepartidor} · Pedido #${created.pedidoId}`,
+        subtitulo: `Punto #${created.id}`,
+        fecha: created.fechaRegistro,
+      });
       setCreateOpen(false);
       setCreateError(null);
       setCreateFields({});
@@ -102,25 +144,113 @@ export function SeguimientoPage() {
     },
   });
 
-  const pedidos = pedidosQuery.data ?? [];
-  const repartidores = repartidoresQuery.data ?? [];
-  const ubicaciones = ubicacionesQuery.data ?? [];
+  const pedidos = useMemo(() => pedidosQuery.data ?? [], [pedidosQuery.data]);
+  const repartidores = useMemo(
+    () => repartidoresQuery.data ?? [],
+    [repartidoresQuery.data]
+  );
+  const rawUbicaciones = useMemo(
+    () => ubicacionesQuery.data ?? [],
+    [ubicacionesQuery.data]
+  );
 
-  const activeLocation = focusedLocation ?? ubicaciones[0] ?? null;
+  // Si se filtró solo por repartidor (sin pedido específico), filtramos en cliente
+  const ubicaciones = useMemo(() => {
+    if (!selectedPedidoId && selectedRepartidorId) {
+      const rId = Number(selectedRepartidorId);
+      return rawUbicaciones.filter((u) => u.repartidorId === rId);
+    }
+    return rawUbicaciones;
+  }, [rawUbicaciones, selectedPedidoId, selectedRepartidorId]);
+
+  // Pedidos elegibles para registrar seguimiento (no finalizados y con repartidor asignado)
+  const pedidosActivos = useMemo(
+    () =>
+      pedidos.filter(
+        (p) => !isPedidoFinalizado(p) && p.repartidorId != null
+      ),
+    [pedidos]
+  );
+
+  // Repartidores elegibles (activos en turno)
+  const repartidoresActivos = useMemo(
+    () =>
+      repartidores.filter(
+        (r) => r.estado !== 'INACTIVO' && r.estado !== 'FUERA_DE_TURNO'
+      ),
+    [repartidores]
+  );
+
+  // Repartidores que tienen coordenadas GPS reportadas desde la PWA
+  const repartidoresConGps = useMemo(
+    () =>
+      repartidores.filter(
+        (r) => r.ultimaLatitud != null && r.ultimaLongitud != null
+      ),
+    [repartidores]
+  );
+
+  const selectedFormPedido = useMemo(
+    () => pedidosActivos.find((p) => String(p.id) === formPedidoId) ?? null,
+    [pedidosActivos, formPedidoId]
+  );
+
+  const defaultPoint: MapFocusPoint | null = useMemo(() => {
+    if (ubicaciones[0]) {
+      const u = ubicaciones[0];
+      return {
+        id: u.id,
+        latitud: Number(u.latitud),
+        longitud: Number(u.longitud),
+        titulo: `${u.nombreRepartidor} · Pedido #${u.pedidoId}`,
+        subtitulo: `Registro #${u.id}`,
+        fecha: u.fechaRegistro,
+      };
+    }
+    const vivo = repartidoresConGps.find((r) => r.gpsActivo) ?? repartidoresConGps[0];
+    if (vivo && vivo.ultimaLatitud != null && vivo.ultimaLongitud != null) {
+      return {
+        latitud: Number(vivo.ultimaLatitud),
+        longitud: Number(vivo.ultimaLongitud),
+        titulo: `${vivo.nombre} (GPS PWA)`,
+        subtitulo: vivo.gpsActivo ? 'Transmisión en vivo' : 'Última posición conocida',
+        fecha: vivo.ultimaUbicacionFecha,
+      };
+    }
+    return null;
+  }, [ubicaciones, repartidoresConGps]);
+
+  const activePoint = focusedPoint ?? defaultPoint;
+
+  const syncFormWithPedido = (pedido: PedidoResponse | undefined) => {
+    if (!pedido) return;
+    if (pedido.repartidorId) {
+      setFormRepartidorId(String(pedido.repartidorId));
+      const rep = repartidores.find((r) => r.id === pedido.repartidorId);
+      if (rep?.ultimaLatitud != null && rep?.ultimaLongitud != null) {
+        setLatitud(Number(rep.ultimaLatitud).toFixed(6));
+        setLongitud(Number(rep.ultimaLongitud).toFixed(6));
+      }
+    } else if (repartidoresActivos[0]) {
+      const rep = repartidoresActivos[0];
+      setFormRepartidorId(String(rep.id));
+      if (rep.ultimaLatitud != null && rep.ultimaLongitud != null) {
+        setLatitud(Number(rep.ultimaLatitud).toFixed(6));
+        setLongitud(Number(rep.ultimaLongitud).toFixed(6));
+      }
+    } else {
+      setFormRepartidorId('');
+    }
+  };
 
   const openCreateModal = () => {
-    const firstPedido = pedidos[0];
-    setFormPedidoId(
-      selectedPedidoId || (firstPedido ? String(firstPedido.id) : '')
-    );
-    setFormRepartidorId(
-      selectedRepartidorId ||
-        (firstPedido?.repartidorId
-          ? String(firstPedido.repartidorId)
-          : repartidores[0]
-            ? String(repartidores[0].id)
-            : '')
-    );
+    const preferredPedido =
+      pedidosActivos.find((p) => String(p.id) === selectedPedidoId) ??
+      pedidosActivos.find((p) => p.repartidorId != null) ??
+      pedidosActivos[0];
+
+    setFormPedidoId(preferredPedido ? String(preferredPedido.id) : '');
+    syncFormWithPedido(preferredPedido);
     setCreateError(null);
     setCreateFields({});
     setCreateOpen(true);
@@ -154,7 +284,7 @@ export function SeguimientoPage() {
     setCreateFields({});
 
     if (!formPedidoId || !formRepartidorId) {
-      setCreateError('Debes seleccionar un pedido y un repartidor.');
+      setCreateError('Debes seleccionar un pedido activo y un repartidor disponible.');
       return;
     }
 
@@ -163,6 +293,17 @@ export function SeguimientoPage() {
       repartidorId: Number(formRepartidorId),
       latitud: Number(latitud),
       longitud: Number(longitud),
+    });
+  };
+
+  const focusRepartidorGps = (rep: RepartidorResponse) => {
+    if (rep.ultimaLatitud == null || rep.ultimaLongitud == null) return;
+    setFocusedPoint({
+      latitud: Number(rep.ultimaLatitud),
+      longitud: Number(rep.ultimaLongitud),
+      titulo: `${rep.nombre} (GPS PWA)`,
+      subtitulo: rep.gpsActivo ? 'Señal GPS activa' : 'Última coordenada reportada',
+      fecha: rep.ultimaUbicacionFecha,
     });
   };
 
@@ -217,8 +358,17 @@ export function SeguimientoPage() {
       render: (item) => (
         <Button
           size="sm"
-          variant={activeLocation?.id === item.id ? 'primary' : 'secondary'}
-          onClick={() => setFocusedLocation(item)}
+          variant={activePoint?.id === item.id ? 'primary' : 'secondary'}
+          onClick={() =>
+            setFocusedPoint({
+              id: item.id,
+              latitud: Number(item.latitud),
+              longitud: Number(item.longitud),
+              titulo: `${item.nombreRepartidor} · Pedido #${item.pedidoId}`,
+              subtitulo: `Registro #${item.id}`,
+              fecha: item.fechaRegistro,
+            })
+          }
           leftIcon={<MapPin className="h-3.5 w-3.5" strokeWidth={1.75} />}
         >
           Ver punto
@@ -227,8 +377,8 @@ export function SeguimientoPage() {
     },
   ];
 
-  const latNum = activeLocation ? Number(activeLocation.latitud) : -12.046374;
-  const lngNum = activeLocation ? Number(activeLocation.longitud) : -77.042793;
+  const latNum = activePoint ? Number(activePoint.latitud) : -12.046374;
+  const lngNum = activePoint ? Number(activePoint.longitud) : -77.042793;
   const delta = 0.008;
   const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${
     lngNum - delta
@@ -241,59 +391,168 @@ export function SeguimientoPage() {
     <div className="space-y-6">
       <PageHeader
         title="Seguimiento y ubicaciones"
-        description="Monitorea las coordenadas reportadas por los repartidores y consulta el trazado por pedido."
+        description={
+          isAdmin
+            ? 'Supervisa las coordenadas reportadas por los repartidores y el trazado de cada pedido (solo lectura).'
+            : 'Monitorea en tiempo real el GPS de tus repartidores desde la PWA y el trazado de ubicaciones por pedido.'
+        }
         actions={
           <>
             <Button
+              variant={liveRefresh ? 'primary' : 'secondary'}
+              onClick={() => setLiveRefresh((prev) => !prev)}
+              leftIcon={<Radio className="h-4 w-4" strokeWidth={1.75} />}
+            >
+              {liveRefresh ? 'En vivo (10s)' : 'Tiempo real pausado'}
+            </Button>
+            <Button
               variant="secondary"
-              onClick={() => void ubicacionesQuery.refetch()}
-              loading={ubicacionesQuery.isFetching}
+              onClick={() => {
+                void ubicacionesQuery.refetch();
+                void repartidoresQuery.refetch();
+                void pedidosQuery.refetch();
+              }}
+              loading={ubicacionesQuery.isFetching || repartidoresQuery.isFetching}
               leftIcon={<RefreshCw className="h-4 w-4" strokeWidth={1.75} />}
             >
               Actualizar
             </Button>
-            <Button
-              variant="primary"
-              onClick={openCreateModal}
-              leftIcon={<Plus className="h-4 w-4" strokeWidth={2} />}
-            >
-              Registrar ubicación
-            </Button>
+            {!isAdmin && (
+              <Button
+                variant="primary"
+                onClick={openCreateModal}
+                leftIcon={<Plus className="h-4 w-4" strokeWidth={2} />}
+              >
+                Registrar ubicación
+              </Button>
+            )}
           </>
         }
       />
 
+      {/* Panel de señal GPS en vivo desde la PWA de Repartidores */}
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Señal GPS de repartidores (PWA)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Última posición reportada por cada repartidor desde su dispositivo móvil.
+            </p>
+          </div>
+          <Badge tone={repartidores.some((r) => r.gpsActivo) ? 'success' : 'neutral'}>
+            {repartidores.filter((r) => r.gpsActivo).length} con GPS activo
+          </Badge>
+        </div>
+
+        {repartidores.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No hay repartidores registrados en la empresa.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {repartidores.map((rep) => {
+              const hasCoords =
+                rep.ultimaLatitud != null && rep.ultimaLongitud != null;
+              return (
+                <div
+                  key={rep.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 truncate">
+                        {rep.nombre}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        DNI {rep.dni}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium border ${
+                          rep.gpsActivo
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-500 border-slate-200'
+                        }`}
+                      >
+                        <Navigation
+                          className={`h-3 w-3 ${
+                            rep.gpsActivo ? 'text-emerald-600' : 'text-slate-400'
+                          }`}
+                          strokeWidth={2}
+                        />
+                        {rep.gpsActivo ? 'GPS Activo' : 'GPS Off'}
+                      </span>
+                      <RepartidorEstadoBadge estado={rep.estado} />
+                    </div>
+                  </div>
+
+                  {hasCoords ? (
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
+                      <div className="text-[11px] text-slate-600 tabular-nums">
+                        <p className="font-mono font-medium text-slate-800">
+                          {Number(rep.ultimaLatitud).toFixed(5)},{' '}
+                          {Number(rep.ultimaLongitud).toFixed(5)}
+                        </p>
+                        <p className="text-slate-400">
+                          {formatDateTime(rep.ultimaUbicacionFecha)}
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => focusRepartidorGps(rep)}
+                        leftIcon={<MapPin className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      >
+                        Ver en mapa
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-200/80">
+                      Sin coordenadas reportadas aún desde la PWA
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Filtros de consulta */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Select
-          label="Filtrar por pedido"
+          label="Filtrar historial por pedido"
           value={selectedPedidoId}
           onChange={(e) => {
             setSelectedPedidoId(e.target.value);
-            setFocusedLocation(null);
+            setFocusedPoint(null);
           }}
           options={[
             { value: '', label: 'Todos los pedidos' },
             ...pedidos.map((p) => ({
               value: p.id,
-              label: `Pedido #${p.id} — ${p.nombreCliente} (${p.estado})`,
+              label: `Pedido #${p.id} — ${p.nombreCliente} (${p.estado})${
+                p.nombreRepartidor ? ` · ${p.nombreRepartidor}` : ''
+              }`,
             })),
           ]}
         />
 
         <Select
-          label="Filtrar por repartidor (requiere pedido seleccionado)"
+          label="Filtrar historial por repartidor"
           value={selectedRepartidorId}
-          disabled={!selectedPedidoId}
           onChange={(e) => {
             setSelectedRepartidorId(e.target.value);
-            setFocusedLocation(null);
+            setFocusedPoint(null);
           }}
           options={[
-            { value: '', label: 'Todos los repartidores del pedido' },
+            { value: '', label: 'Todos los repartidores' },
             ...repartidores.map((r) => ({
               value: r.id,
-              label: `${r.nombre} — DNI ${r.dni}`,
+              label: `${r.nombre} — DNI ${r.dni} (${r.estado})`,
             })),
           ]}
         />
@@ -307,12 +566,18 @@ export function SeguimientoPage() {
             columns={columns}
             keyExtractor={(item) => item.id}
             loading={ubicacionesQuery.isLoading}
-            emptyTitle="No hay coordenadas registradas"
-            emptyDescription="Registra una ubicación para visualizar el recorrido del repartidor en el mapa."
+            emptyTitle="No hay puntos de ruta en este filtro"
+            emptyDescription={
+              isAdmin
+                ? 'Aún no se han reportado puntos de seguimiento para los filtros seleccionados.'
+                : 'Cuando el repartidor tenga un pedido activo y transmita GPS desde la PWA (o registres un punto manual), aparecerá aquí.'
+            }
             emptyAction={
-              <Button size="sm" variant="primary" onClick={openCreateModal}>
-                Registrar coordenada
-              </Button>
+              !isAdmin && pedidosActivos.length > 0 ? (
+                <Button size="sm" variant="primary" onClick={openCreateModal}>
+                  Registrar coordenada manual
+                </Button>
+              ) : undefined
             }
           />
         </div>
@@ -324,8 +589,8 @@ export function SeguimientoPage() {
                 Vista OpenStreetMap
               </h3>
               <p className="text-xs text-slate-500 tabular-nums">
-                {activeLocation
-                  ? `${activeLocation.nombreRepartidor} · Pedido #${activeLocation.pedidoId}`
+                {activePoint
+                  ? activePoint.titulo
                   : 'Sin punto seleccionado (Lima por defecto)'}
               </p>
             </div>
@@ -349,8 +614,14 @@ export function SeguimientoPage() {
             />
           </div>
 
-          {activeLocation && (
+          {activePoint && (
             <div className="border-t border-slate-100 px-4 py-3 text-xs text-slate-600 space-y-1 tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Detalle:</span>
+                <span className="font-medium text-slate-800">
+                  {activePoint.subtitulo}
+                </span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Coordenadas:</span>
                 <span className="font-mono font-medium text-slate-900">
@@ -359,7 +630,7 @@ export function SeguimientoPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Registrado:</span>
-                <span>{formatDateTime(activeLocation.fechaRegistro)}</span>
+                <span>{formatDateTime(activePoint.fecha)}</span>
               </div>
             </div>
           )}
@@ -371,7 +642,7 @@ export function SeguimientoPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Registrar ubicación de entrega"
-        description="Asocia una coordenada geográfica a un pedido y su repartidor asignado."
+        description="Registra manualmente una coordenada geográfica para un pedido activo."
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
@@ -382,93 +653,131 @@ export function SeguimientoPage() {
               form="form-crear-ubicacion"
               variant="primary"
               loading={crearMutation.isPending}
+              disabled={
+                pedidosActivos.length === 0 || repartidoresActivos.length === 0
+              }
             >
               Guardar ubicación
             </Button>
           </>
         }
       >
-        <form
-          id="form-crear-ubicacion"
-          onSubmit={handleCreateSubmit}
-          className="space-y-4"
-        >
-          <Select
-            label="Pedido"
-            value={formPedidoId}
-            onChange={(e) => {
-              const val = e.target.value;
-              setFormPedidoId(val);
-              const found = pedidos.find((p) => String(p.id) === val);
-              if (found?.repartidorId) {
-                setFormRepartidorId(String(found.repartidorId));
+        {pedidosActivos.length === 0 ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-800">
+            No hay pedidos activos en curso. Los pedidos finalizados (Entregado,
+            Cancelado o Rechazado) no admiten nuevos registros de seguimiento.
+          </div>
+        ) : (
+          <form
+            id="form-crear-ubicacion"
+            onSubmit={handleCreateSubmit}
+            className="space-y-4"
+          >
+            <Select
+              label="Pedido activo"
+              value={formPedidoId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFormPedidoId(val);
+                const found = pedidosActivos.find((p) => String(p.id) === val);
+                syncFormWithPedido(found);
+              }}
+              options={pedidosActivos.map((p) => ({
+                value: p.id,
+                label: `Pedido #${p.id} — ${p.nombreCliente} (${p.estado})${
+                  p.nombreRepartidor
+                    ? ` · Asignado a ${p.nombreRepartidor}`
+                    : ' · Sin repartidor asignado'
+                }`,
+              }))}
+              placeholder="Selecciona un pedido en curso"
+              error={createFields.pedidoId}
+              required
+            />
+
+            {selectedFormPedido && (
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                <span className="text-slate-600">
+                  Estado actual del pedido:
+                </span>
+                <PedidoEstadoBadge estado={selectedFormPedido.estado} />
+              </div>
+            )}
+
+            <Select
+              label={
+                selectedFormPedido?.repartidorId
+                  ? 'Repartidor asignado al pedido'
+                  : 'Repartidor (se asignará automáticamente al pedido)'
               }
-            }}
-            options={pedidos.map((p) => ({
-              value: p.id,
-              label: `Pedido #${p.id} — ${p.nombreCliente} (${p.estado})`,
-            }))}
-            placeholder="Selecciona un pedido"
-            error={createFields.pedidoId}
-            required
-          />
-
-          <Select
-            label="Repartidor"
-            value={formRepartidorId}
-            onChange={(e) => setFormRepartidorId(e.target.value)}
-            options={repartidores.map((r) => ({
-              value: r.id,
-              label: `${r.nombre} — DNI ${r.dni} (${r.estado})`,
-            }))}
-            placeholder="Selecciona un repartidor"
-            error={createFields.repartidorId}
-            required
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input
-              label="Latitud (-90 a 90)"
-              type="number"
-              step="any"
-              value={latitud}
-              onChange={(e) => setLatitud(e.target.value)}
-              error={createFields.latitud}
+              value={formRepartidorId}
+              disabled={Boolean(selectedFormPedido?.repartidorId)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFormRepartidorId(val);
+                const rep = repartidoresActivos.find((r) => String(r.id) === val);
+                if (rep?.ultimaLatitud != null && rep?.ultimaLongitud != null) {
+                  setLatitud(Number(rep.ultimaLatitud).toFixed(6));
+                  setLongitud(Number(rep.ultimaLongitud).toFixed(6));
+                }
+              }}
+              options={repartidoresActivos.map((r) => ({
+                value: r.id,
+                label: `${r.nombre} — DNI ${r.dni} (${r.estado})${
+                  r.gpsActivo ? ' · GPS activo' : ''
+                }`,
+              }))}
+              placeholder="Selecciona un repartidor activo"
+              error={createFields.repartidorId}
               required
             />
-            <Input
-              label="Longitud (-180 a 180)"
-              type="number"
-              step="any"
-              value={longitud}
-              onChange={(e) => setLongitud(e.target.value)}
-              error={createFields.longitud}
-              required
-            />
-          </div>
 
-          <div>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              loading={geoLoading}
-              onClick={handleUseBrowserGeo}
-              leftIcon={<LocateFixed className="h-3.5 w-3.5" strokeWidth={1.75} />}
-            >
-              Usar mi ubicación actual (GPS navegador)
-            </Button>
-          </div>
-
-          {createError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
-            >
-              {createError}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Input
+                label="Latitud (-90 a 90)"
+                type="number"
+                step="any"
+                value={latitud}
+                onChange={(e) => setLatitud(e.target.value)}
+                error={createFields.latitud}
+                required
+              />
+              <Input
+                label="Longitud (-180 a 180)"
+                type="number"
+                step="any"
+                value={longitud}
+                onChange={(e) => setLongitud(e.target.value)}
+                error={createFields.longitud}
+                required
+              />
             </div>
-          )}
-        </form>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                loading={geoLoading}
+                onClick={handleUseBrowserGeo}
+                leftIcon={
+                  <LocateFixed className="h-3.5 w-3.5" strokeWidth={1.75} />
+                }
+              >
+                Usar GPS de este navegador
+              </Button>
+            </div>
+
+            {createError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+              >
+                {createError}
+              </div>
+            )}
+          </form>
+        )}
       </Modal>
     </div>
   );

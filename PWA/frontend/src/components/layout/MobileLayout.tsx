@@ -1,15 +1,18 @@
 import { useEffect } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ClipboardList, Home, Navigation, Truck, User } from 'lucide-react';
+import { Bell, ClipboardList, Home, Navigation, Truck, User, X } from 'lucide-react';
 import { pwaPedidosApi } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useGeo } from '../../context/GeoContext';
+import { useNotifications } from '../../context/NotificationContext';
 import { RepartidorEstadoBadge } from '../ui';
 
 export function MobileLayout() {
   const { driver } = useAuth();
   const { isTracking, setHasActiveOrder } = useGeo();
+  const { latestNotification, dismissNotification } = useNotifications();
+  const navigate = useNavigate();
 
   const pedidosQuery = useQuery({
     queryKey: ['pwa-pedidos'],
@@ -80,6 +83,49 @@ export function MobileLayout() {
 
         {/* Main Content Viewport */}
         <main className="flex-1 px-4 pt-4 pb-24">
+          {latestNotification && (
+            <div
+              role="status"
+              className="mb-3 rounded-2xl border border-blue-200 bg-blue-50 p-3 shadow-xs flex items-start gap-2.5"
+            >
+              <div className="h-8 w-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                <Bell className="h-4 w-4" strokeWidth={2} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {latestNotification.title}
+                </p>
+                <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">
+                  {latestNotification.body}
+                </p>
+                {latestNotification.url && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const raw = latestNotification.url!;
+                      const safeTarget =
+                        raw.startsWith('/') && !raw.startsWith('//')
+                          ? raw
+                          : '/solicitudes';
+                      dismissNotification();
+                      navigate(safeTarget);
+                    }}
+                    className="mt-1.5 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Ver pedido
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar notificación"
+                onClick={dismissNotification}
+                className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+              >
+                <X className="h-4 w-4" strokeWidth={2} />
+              </button>
+            </div>
+          )}
           <Outlet />
         </main>
 

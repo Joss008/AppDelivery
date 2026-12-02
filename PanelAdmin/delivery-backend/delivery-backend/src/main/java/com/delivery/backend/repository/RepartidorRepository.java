@@ -18,13 +18,17 @@ public interface RepartidorRepository extends JpaRepository<Repartidor, Long> {
 
     boolean existsByEmpresaIdAndDniAndIdNot(Long empresaId, String dni, Long id);
 
-    @Query("SELECT r FROM Repartidor r JOIN FETCH r.empresa WHERE r.id = :id")
+    boolean existsByDni(String dni);
+
+    boolean existsByDniAndIdNot(String dni, Long id);
+
+    @Query("SELECT r FROM Repartidor r LEFT JOIN FETCH r.empresa WHERE r.id = :id")
     Optional<Repartidor> findByIdConEmpresa(@Param("id") Long id);
 
-    @Query("SELECT r FROM Repartidor r JOIN FETCH r.empresa ORDER BY r.id")
+    @Query("SELECT r FROM Repartidor r LEFT JOIN FETCH r.empresa ORDER BY r.id")
     List<Repartidor> findAllConEmpresa();
 
-    @Query("SELECT r FROM Repartidor r JOIN FETCH r.empresa "
+    @Query("SELECT r FROM Repartidor r LEFT JOIN FETCH r.empresa "
             + "WHERE r.dni = :identificador OR r.telefono = :identificador "
             + "ORDER BY r.id ASC")
     List<Repartidor> findByIdentificadorConEmpresa(@Param("identificador") String identificador);

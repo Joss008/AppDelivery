@@ -1,27 +1,20 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { MobileLayout } from './components/layout/MobileLayout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GeoProvider } from './context/GeoContext';
+import { NotificationProvider } from './context/NotificationContext';
+import { CambiarPasswordPage } from './pages/CambiarPasswordPage';
 import { InicioPage } from './pages/InicioPage';
 import { LoginPage } from './pages/LoginPage';
 import { PedidoDetallePage } from './pages/PedidoDetallePage';
 import { PerfilPage } from './pages/PerfilPage';
 import { SolicitudesPage } from './pages/SolicitudesPage';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 10_000,
-      retry: 1,
-      refetchOnWindowFocus: true,
-    },
-  },
-});
+import { pwaQueryClient } from './queryClient';
 
 function ProtectedRoutes() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, mustChangePassword, isLoading } = useAuth();
 
   if (isLoading) {
     return (
@@ -36,29 +29,35 @@ function ProtectedRoutes() {
     return <Navigate to="/login" replace />;
   }
 
+  if (mustChangePassword) {
+    return <CambiarPasswordPage />;
+  }
+
   return <MobileLayout />;
 }
 
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={pwaQueryClient}>
       <AuthProvider>
         <GeoProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route path="/login" element={<LoginPage />} />
-              <Route element={<ProtectedRoutes />}>
-                <Route path="/inicio" element={<InicioPage />} />
-                <Route path="/solicitudes" element={<SolicitudesPage />} />
-                <Route
-                  path="/solicitudes/:id"
-                  element={<PedidoDetallePage />}
-                />
-                <Route path="/perfil" element={<PerfilPage />} />
-              </Route>
-              <Route path="*" element={<Navigate to="/inicio" replace />} />
-            </Routes>
-          </BrowserRouter>
+          <NotificationProvider>
+            <BrowserRouter>
+              <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route element={<ProtectedRoutes />}>
+                  <Route path="/inicio" element={<InicioPage />} />
+                  <Route path="/solicitudes" element={<SolicitudesPage />} />
+                  <Route
+                    path="/solicitudes/:id"
+                    element={<PedidoDetallePage />}
+                  />
+                  <Route path="/perfil" element={<PerfilPage />} />
+                </Route>
+                <Route path="*" element={<Navigate to="/inicio" replace />} />
+              </Routes>
+            </BrowserRouter>
+          </NotificationProvider>
         </GeoProvider>
       </AuthProvider>
     </QueryClientProvider>

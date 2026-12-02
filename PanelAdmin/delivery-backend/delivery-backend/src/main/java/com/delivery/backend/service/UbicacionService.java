@@ -4,6 +4,7 @@ import com.delivery.backend.dto.CrearUbicacionRequest;
 import com.delivery.backend.dto.UbicacionResponse;
 import com.delivery.backend.entity.Empresa;
 import com.delivery.backend.entity.EstadoPedido;
+import com.delivery.backend.entity.EstadoRepartidor;
 import com.delivery.backend.entity.Pedido;
 import com.delivery.backend.entity.Repartidor;
 import com.delivery.backend.entity.Ubicacion;
@@ -45,6 +46,10 @@ public class UbicacionService {
 
     @Transactional
     public UbicacionResponse crear(CrearUbicacionRequest request) {
+        if (currentUser.esAdmin()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "El administrador solo tiene permisos de supervisión en el seguimiento");
+        }
         validarCoordenadas(request.latitud(), request.longitud());
 
         Pedido pedido = pedidoRepository.findByIdConEmpresaYRepartidor(request.pedidoId())
@@ -53,12 +58,11 @@ public class UbicacionService {
 
         if (currentUser.esRepartidor()) {
             Repartidor actualRep = currentUser.getRepartidor();
-            if (!actualRep.getId().equals(request.repartidorId())
-                    || !pedido.getEmpresa().getId().equals(actualRep.getEmpresa().getId())) {
+            if (!actualRep.getId().equals(request.repartidorId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "No tienes permisos para registrar ubicaciones en este pedido");
+                        "No tienes permisos para registrar ubicaciones a nombre de otro repartidor");
             }
-        } else if (!currentUser.esAdmin()) {
+        } else {
             Long empresaId = empresaPropiaId();
             if (!pedido.getEmpresa().getId().equals(empresaId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -73,26 +77,26 @@ public class UbicacionService {
                     "No se puede registrar seguimiento en un pedido finalizado");
         }
 
+        if (pedido.getRepartidor() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Debes asignar un repartidor al pedido desde el módulo de Pedidos antes de registrar puntos de ruta");
+        }
+
         Repartidor repartidor = repartidorRepository
                 .findByIdConEmpresa(request.repartidorId())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Repartidor no encontrado"));
 
-        if (!repartidor.getEmpresa().getId().equals(pedido.getEmpresa().getId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "El repartidor no pertenece a la empresa del pedido");
-        }
-
-        if (repartidor.getEstado() != null
-                && "INACTIVO".equals(repartidor.getEstado().name())) {
+        if (repartidor.getEstado() == EstadoRepartidor.INACTIVO) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "No se puede registrar seguimiento de un repartidor inactivo");
         }
 
-        if (pedido.getRepartidor() == null
-                || !pedido.getRepartidor().getId().equals(repartidor.getId())) {
+        if (!pedido.getRepartidor().getId().equals(repartidor.getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "El repartidor no está asignado a este pedido");
+                    "El pedido #" + pedido.getId() + " está asignado al repartidor "
+                            + pedido.getRepartidor().getNombre()
+                            + ". Selecciona al repartidor asignado.");
         }
 
         LocalDateTime ahora = LocalDateTime.now();
@@ -106,11 +110,14 @@ public class UbicacionService {
 
         ubicacion = ubicacionRepository.save(ubicacion);
 
-        repartidor.setUltimaLatitud(request.latitud());
-        repartidor.setUltimaLongitud(request.longitud());
-        repartidor.setUltimaUbicacionFecha(ahora);
-        repartidor.setGpsActivo(true);
-        repartidorRepository.save(repartidor);
+        // Solo el propio repartidor autenticado puede actualizar su telemetría GPS global
+        if (currentUser.esRepartidor()) {
+            repartidor.setUltimaLatitud(request.latitud());
+            repartidor.setUltimaLongitud(request.longitud());
+            repartidor.setUltimaUbicacionFecha(ahora);
+            repartidor.setGpsActivo(true);
+            repartidorRepository.save(repartidor);
+        }
 
         return toResponse(ubicacion);
     }
@@ -118,14 +125,13 @@ public class UbicacionService {
     @Transactional(readOnly = true)
     public List<UbicacionResponse> listar() {
         if (currentUser.esAdmin()) {
-            return ubicacionRepository.findAllConRelaciones().stream()
-                    .map(this::toResponse)
-                    .toList();
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "El módulo de seguimiento es exclusivo del rol EMPRESA");
         }
 
         if (currentUser.esRepartidor()) {
             Repartidor actualRep = currentUser.getRepartidor();
-            return ubicacionRepository.findByEmpresaIdConRelaciones(actualRep.getEmpresa().getId())
+            return ubicacionRepository.findAllConRelaciones()
                     .stream()
                     .filter(u -> u.getRepartidor().getId().equals(actualRep.getId()))
                     .map(this::toResponse)
@@ -177,19 +183,23 @@ public class UbicacionService {
 
         if (currentUser.esRepartidor()) {
             Repartidor rep = currentUser.getRepartidor();
-            if (!pedido.getEmpresa().getId().equals(rep.getEmpresa().getId())) {
+            if (pedido.getRepartidor() == null
+                    || !pedido.getRepartidor().getId().equals(rep.getId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "No tienes permisos para acceder a este pedido");
             }
             return pedido;
         }
 
-        if (!currentUser.esAdmin()) {
-            Long empresaId = empresaPropiaId();
-            if (!pedido.getEmpresa().getId().equals(empresaId)) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "No tienes permisos para acceder a este pedido");
-            }
+        if (currentUser.esAdmin()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "El módulo de seguimiento es exclusivo del rol EMPRESA");
+        }
+
+        Long empresaId = empresaPropiaId();
+        if (!pedido.getEmpresa().getId().equals(empresaId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "No tienes permisos para acceder a este pedido");
         }
 
         return pedido;
@@ -197,10 +207,14 @@ public class UbicacionService {
 
     private Long empresaPropiaId() {
         Usuario actual = currentUser.get();
-        return empresaRepository.findByUsuarioId(actual.getId())
+        Empresa empresa = empresaRepository.findByUsuarioId(actual.getId())
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Empresa no encontrada"))
-                .getId();
+                        HttpStatus.NOT_FOUND, "Empresa no encontrada"));
+        if (!Boolean.TRUE.equals(empresa.getActivo())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Tu empresa se encuentra pendiente de aprobación o desactivada");
+        }
+        return empresa.getId();
     }
 
     public UbicacionResponse toResponse(Ubicacion ubicacion) {

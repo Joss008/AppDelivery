@@ -36,3 +36,8 @@ build/
 .env
 .env.*
 !.env.example
+*firebase-adminsdk*.json
+*service-account*.json
+google-credentials*.json
+*.pem
+*.key

@@ -52,4 +52,8 @@ public class Pedido {
 
     @Column(name = "fecha_actualizacion")
     private LocalDateTime fechaActualizacion;
+
+    @Version
+    @Column(nullable = false)
+    private Long version = 0L;
 }

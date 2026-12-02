@@ -48,7 +48,7 @@ public class PedidoController {
         return ResponseEntity.ok(pedidoService.actualizar(id, request));
     }
 
-    @PostMapping("/{id}/aceptar")
+    @RequestMapping(value = "/{id}/aceptar", method = {RequestMethod.POST, RequestMethod.PATCH})
     public ResponseEntity<PedidoResponse> aceptar(
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body) {
@@ -56,7 +56,7 @@ public class PedidoController {
         return ResponseEntity.ok(pedidoService.aceptar(id, observacion));
     }
 
-    @PostMapping("/{id}/rechazar")
+    @RequestMapping(value = "/{id}/rechazar", method = {RequestMethod.POST, RequestMethod.PATCH})
     public ResponseEntity<PedidoResponse> rechazar(
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body) {
@@ -64,7 +64,7 @@ public class PedidoController {
         return ResponseEntity.ok(pedidoService.rechazar(id, observacion));
     }
 
-    @PostMapping("/{id}/estado")
+    @RequestMapping(value = "/{id}/estado", method = {RequestMethod.POST, RequestMethod.PATCH})
     public ResponseEntity<PedidoResponse> cambiarEstado(
             @PathVariable Long id,
             @Valid @RequestBody CambiarEstadoPedidoRequest request) {

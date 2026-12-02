@@ -315,17 +315,15 @@ export function PedidosPage() {
     });
   };
 
-  const activeEmpresaIdForCreate = Number(empresaId || empresas[0]?.id || 0);
   const repartidoresParaCrear = repartidores.filter(
-    (r) =>
-      r.empresaId === activeEmpresaIdForCreate && r.estado !== 'INACTIVO'
+    (r) => r.estado !== 'INACTIVO' && r.estado !== 'FUERA_DE_TURNO'
   );
 
   const repartidoresParaEditar = editingPedido
     ? repartidores.filter(
         (r) =>
-          r.empresaId === editingPedido.empresaId &&
-          (r.estado !== 'INACTIVO' || r.id === editingPedido.repartidorId)
+          (r.estado !== 'INACTIVO' && r.estado !== 'FUERA_DE_TURNO') ||
+          r.id === editingPedido.repartidorId
       )
     : [];
 
@@ -421,7 +419,7 @@ export function PedidosPage() {
 
         return (
           <div className="inline-flex items-center justify-end gap-1.5">
-            {item.estado === 'PENDIENTE' && (
+            {!isAdmin && item.estado === 'PENDIENTE' && (
               <>
                 <Button
                   size="sm"
@@ -444,7 +442,7 @@ export function PedidosPage() {
               </>
             )}
 
-            {item.estado !== 'PENDIENTE' && !esFinal && (
+            {!isAdmin && item.estado !== 'PENDIENTE' && !esFinal && (
               <Button
                 size="sm"
                 variant="primary"
@@ -454,7 +452,7 @@ export function PedidosPage() {
               </Button>
             )}
 
-            {!esFinal && (
+            {!isAdmin && !esFinal && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -489,7 +487,11 @@ export function PedidosPage() {
     <div className="space-y-6">
       <PageHeader
         title="Pedidos"
-        description="Registra pedidos, asigna repartidores disponibles y controla el flujo de estados hasta la entrega."
+        description={
+          isAdmin
+            ? 'Supervisa los pedidos de todas las empresas registradas y consulta su historial de estados (solo lectura).'
+            : 'Registra pedidos, asigna repartidores disponibles y controla el flujo de estados hasta la entrega.'
+        }
         actions={
           <>
             <Button
@@ -502,13 +504,15 @@ export function PedidosPage() {
             >
               Actualizar
             </Button>
-            <Button
-              variant="primary"
-              onClick={openCreateModal}
-              leftIcon={<Plus className="h-4 w-4" strokeWidth={2} />}
-            >
-              Nuevo pedido
-            </Button>
+            {!isAdmin && (
+              <Button
+                variant="primary"
+                onClick={openCreateModal}
+                leftIcon={<Plus className="h-4 w-4" strokeWidth={2} />}
+              >
+                Nuevo pedido
+              </Button>
+            )}
           </>
         }
       />
@@ -544,11 +548,17 @@ export function PedidosPage() {
         keyExtractor={(item) => item.id}
         loading={pedidosQuery.isLoading}
         emptyTitle="No se encontraron pedidos"
-        emptyDescription="Crea un nuevo pedido para iniciar la operación de despacho."
+        emptyDescription={
+          isAdmin
+            ? 'Aún no hay pedidos registrados por las empresas.'
+            : 'Crea un nuevo pedido para iniciar la operación de despacho.'
+        }
         emptyAction={
-          <Button size="sm" variant="primary" onClick={openCreateModal}>
-            Crear pedido
-          </Button>
+          !isAdmin ? (
+            <Button size="sm" variant="primary" onClick={openCreateModal}>
+              Crear pedido
+            </Button>
+          ) : undefined
         }
       />
 
@@ -600,16 +610,20 @@ export function PedidosPage() {
             )}
 
             <Select
-              label="Repartidor asignado (opcional)"
+              label="Repartidor externo (opcional)"
               value={repartidorId}
               onChange={(e) => setRepartidorId(e.target.value)}
               options={[
-                { value: '', label: 'Sin asignar todavía' },
+                {
+                  value: '',
+                  label: 'Abierto (cualquier repartidor disponible en la app)',
+                },
                 ...repartidoresParaCrear.map((rep) => ({
                   value: rep.id,
                   label: `${rep.nombre} (${rep.estado})`,
                 })),
               ]}
+              helperText="Si lo dejas abierto, cualquier repartidor disponible podrá tomarlo desde su PWA."
               error={createFields.repartidorId}
             />
           </div>

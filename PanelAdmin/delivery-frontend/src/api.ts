@@ -25,9 +25,11 @@ import type {
   RegistroAuditoriaResponse,
   RegistroEmpresaRequest,
   RepartidorResponse,
+  StoredAuthUser,
   UbicacionResponse,
   UsuarioResponse,
 } from './types';
+import { queryClient } from './lib/query-client';
 
 // =========================================================
 // 1. CONFIGURACIÓN BASE Y ALMACENAMIENTO DE SESIÓN JWT
@@ -38,6 +40,7 @@ export const API_BASE_URL: string =
 
 const TOKEN_STORAGE_KEY = 'delivery_auth_token';
 const USER_STORAGE_KEY = 'delivery_auth_user';
+const LEGACY_ZUSTAND_KEY = 'appdelivery-auth';
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -51,24 +54,37 @@ export function removeAuthToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
-export function getStoredUser(): LoginResponse | null {
+export function getStoredUser(): StoredAuthUser | null {
   const raw = localStorage.getItem(USER_STORAGE_KEY);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as LoginResponse;
+    const parsed = JSON.parse(raw) as Partial<StoredAuthUser>;
+    if (!parsed.email || !parsed.rol) return null;
+    return {
+      email: parsed.email,
+      nombre: parsed.nombre ?? '',
+      rol: parsed.rol,
+    };
   } catch {
     localStorage.removeItem(USER_STORAGE_KEY);
     return null;
   }
 }
 
-export function setStoredUser(user: LoginResponse): void {
-  localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+export function setStoredUser(user: LoginResponse | StoredAuthUser): void {
+  const safeUser: StoredAuthUser = {
+    email: user.email,
+    nombre: user.nombre,
+    rol: user.rol,
+  };
+  localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(safeUser));
 }
 
 export function clearAuthSession(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
   localStorage.removeItem(USER_STORAGE_KEY);
+  localStorage.removeItem(LEGACY_ZUSTAND_KEY);
+  queryClient.clear();
 }
 
 // =========================================================
@@ -178,9 +194,13 @@ export const authApi = {
   },
 
   /**
-   * Cierra la sesión local eliminando el JWT y datos almacenados.
+   * Cierra la sesión revocando el JWT en el servidor y limpiando la caché local.
    */
   logout(): void {
+    const token = getAuthToken();
+    if (token) {
+      void apiClient.post('/auth/logout').catch(() => {});
+    }
     clearAuthSession();
   },
 };

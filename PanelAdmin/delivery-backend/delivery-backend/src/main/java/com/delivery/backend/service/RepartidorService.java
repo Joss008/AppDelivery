@@ -5,10 +5,13 @@ import com.delivery.backend.dto.CambiarEstadoRepartidorRequest;
 import com.delivery.backend.dto.CrearRepartidorRequest;
 import com.delivery.backend.dto.RepartidorResponse;
 import com.delivery.backend.entity.Empresa;
+import com.delivery.backend.entity.EstadoPedido;
 import com.delivery.backend.entity.EstadoRepartidor;
+import com.delivery.backend.entity.Pedido;
 import com.delivery.backend.entity.Repartidor;
 import com.delivery.backend.entity.Usuario;
 import com.delivery.backend.repository.EmpresaRepository;
+import com.delivery.backend.repository.PedidoRepository;
 import com.delivery.backend.repository.RepartidorRepository;
 import com.delivery.backend.security.CurrentUser;
 import org.springframework.http.HttpStatus;
@@ -19,71 +22,106 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class RepartidorService {
 
     private final RepartidorRepository repartidorRepository;
     private final EmpresaRepository empresaRepository;
+    private final PedidoRepository pedidoRepository;
+    private final FcmService fcmService;
     private final PasswordEncoder passwordEncoder;
     private final CurrentUser currentUser;
 
     public RepartidorService(RepartidorRepository repartidorRepository,
                              EmpresaRepository empresaRepository,
+                             PedidoRepository pedidoRepository,
+                             FcmService fcmService,
                              PasswordEncoder passwordEncoder,
                              CurrentUser currentUser) {
         this.repartidorRepository = repartidorRepository;
         this.empresaRepository = empresaRepository;
+        this.pedidoRepository = pedidoRepository;
+        this.fcmService = fcmService;
         this.passwordEncoder = passwordEncoder;
         this.currentUser = currentUser;
     }
 
     @Transactional(readOnly = true)
     public List<RepartidorResponse> listar() {
+        if (currentUser.esRepartidor()) {
+            Repartidor actual = currentUser.getRepartidor();
+            Repartidor recargado = repartidorRepository
+                    .findByIdConEmpresa(actual.getId())
+                    .orElse(actual);
+            return List.of(toResponse(recargado));
+        }
+
+        List<Repartidor> todos = repartidorRepository.findAllConEmpresa();
         if (currentUser.esAdmin()) {
-            return repartidorRepository.findAllConEmpresa().stream()
+            return todos.stream()
                     .map(this::toResponse)
                     .toList();
         }
 
-        if (currentUser.esRepartidor()) {
-            Repartidor actual = currentUser.getRepartidor();
-            return List.of(toResponse(actual));
-        }
-
+        // Vista restringida para EMPRESA: oculta DNI completo y solo expone GPS/teléfono
+        // cuando el repartidor tiene una entrega activa con esta empresa
         Long empresaId = empresaPropiaId();
-        return repartidorRepository.findByEmpresaId(empresaId).stream()
-                .map(this::toResponse)
+        Set<Long> repartidoresConEntregaActiva = obtenerRepartidoresActivosDeEmpresa(empresaId);
+        return todos.stream()
+                .map(rep -> toResponseParaEmpresa(
+                        rep,
+                        repartidoresConEntregaActiva.contains(rep.getId())
+                ))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public RepartidorResponse obtenerPorId(Long id) {
         Repartidor repartidor = cargarConPermisos(id);
-        return toResponse(repartidor);
+        if (currentUser.esAdmin() || currentUser.esRepartidor()) {
+            return toResponse(repartidor);
+        }
+        Long empresaId = empresaPropiaId();
+        boolean enEntregaConEmpresa = obtenerRepartidoresActivosDeEmpresa(empresaId)
+                .contains(repartidor.getId());
+        return toResponseParaEmpresa(repartidor, enEntregaConEmpresa);
     }
 
     @Transactional
     public RepartidorResponse crear(CrearRepartidorRequest request) {
-        Empresa empresa = resolverEmpresaParaCrear(request.empresaId());
-
-        if (repartidorRepository.existsByEmpresaIdAndDni(empresa.getId(), request.dni())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Ya existe un repartidor con ese DNI en la empresa");
+        if (!currentUser.esAdmin()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Solo el administrador puede registrar repartidores en la plataforma");
         }
+
+        String dniLimpio = request.dni().trim();
+        if (repartidorRepository.existsByDni(dniLimpio)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Ya existe un repartidor registrado con ese DNI");
+        }
+
+        Empresa empresa = request.empresaId() != null
+                ? empresaRepository.findById(request.empresaId()).orElse(null)
+                : null;
 
         String rawPassword = (request.password() != null && !request.password().isBlank())
                 ? request.password().trim()
-                : request.dni().trim();
+                : dniLimpio;
 
         Repartidor repartidor = new Repartidor();
         repartidor.setEmpresa(empresa);
         repartidor.setNombre(request.nombre().trim());
-        repartidor.setDni(request.dni().trim());
+        repartidor.setDni(dniLimpio);
         repartidor.setTelefono(request.telefono() != null ? request.telefono().trim() : null);
         repartidor.setPasswordHash(passwordEncoder.encode(rawPassword));
         repartidor.setEstado(EstadoRepartidor.DISPONIBLE);
         repartidor.setGpsActivo(false);
+        repartidor.setTokenVersion(0);
+        // Siempre exigir cambio obligatorio de contraseña en el primer inicio de sesión en la PWA
+        repartidor.setCambioPasswordObligatorio(true);
         repartidor.setFechaRegistro(LocalDateTime.now());
 
         repartidor = repartidorRepository.save(repartidor);
@@ -92,21 +130,27 @@ public class RepartidorService {
 
     @Transactional
     public RepartidorResponse actualizar(Long id, ActualizarRepartidorRequest request) {
+        if (!currentUser.esAdmin()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Solo el administrador puede editar repartidores");
+        }
         Repartidor repartidor = cargarConPermisos(id);
-        Empresa empresa = repartidor.getEmpresa();
 
-        if (repartidorRepository.existsByEmpresaIdAndDniAndIdNot(
-                empresa.getId(), request.dni(), id)) {
+        String dniLimpio = request.dni().trim();
+        if (repartidorRepository.existsByDniAndIdNot(dniLimpio, id)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Ya existe un repartidor con ese DNI en la empresa");
+                    "Ya existe un repartidor registrado con ese DNI");
         }
 
         repartidor.setNombre(request.nombre().trim());
-        repartidor.setDni(request.dni().trim());
+        repartidor.setDni(dniLimpio);
         repartidor.setTelefono(request.telefono() != null ? request.telefono().trim() : null);
 
         if (request.password() != null && !request.password().isBlank()) {
             repartidor.setPasswordHash(passwordEncoder.encode(request.password().trim()));
+            repartidor.setCambioPasswordObligatorio(true);
+            int tv = repartidor.getTokenVersion() != null ? repartidor.getTokenVersion() : 0;
+            repartidor.setTokenVersion(tv + 1);
         }
 
         repartidor = repartidorRepository.save(repartidor);
@@ -115,26 +159,61 @@ public class RepartidorService {
 
     @Transactional
     public RepartidorResponse cambiarEstado(Long id, CambiarEstadoRepartidorRequest request) {
+        if (!currentUser.esAdmin() && !currentUser.esRepartidor()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Solo el administrador o el propio repartidor pueden cambiar su estado");
+        }
         Repartidor repartidor = cargarConPermisos(id);
 
-        EstadoRepartidor estado;
+        EstadoRepartidor nuevoEstado;
         try {
-            estado = EstadoRepartidor.valueOf(request.estado());
+            nuevoEstado = EstadoRepartidor.valueOf(request.estado());
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Estado inválido");
         }
 
-        repartidor.setEstado(estado);
+        if (currentUser.esRepartidor()) {
+            if (nuevoEstado == EstadoRepartidor.INACTIVO) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Solo el administrador puede dar de baja una cuenta. Selecciona 'Fuera de turno' para pausar tu servicio.");
+            }
+            if (nuevoEstado == EstadoRepartidor.OCUPADO) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "El estado OCUPADO se gestiona automáticamente al aceptar un pedido");
+            }
+            List<Pedido> activos = pedidoRepository.findActivosPorRepartidor(repartidor.getId());
+            if (!activos.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "No puedes cambiar a disponible o fuera de turno mientras tengas entregas en curso");
+            }
+            if (nuevoEstado == EstadoRepartidor.FUERA_DE_TURNO) {
+                repartidor.setGpsActivo(false);
+            }
+        } else if (nuevoEstado == EstadoRepartidor.INACTIVO) {
+            repartidor.setGpsActivo(false);
+            int tv = repartidor.getTokenVersion() != null ? repartidor.getTokenVersion() : 0;
+            repartidor.setTokenVersion(tv + 1);
+            fcmService.desactivarToken(repartidor.getId(), null);
+        }
+
+        repartidor.setEstado(nuevoEstado);
         repartidor = repartidorRepository.save(repartidor);
         return toResponse(repartidor);
     }
 
     @Transactional
     public void eliminar(Long id) {
+        if (!currentUser.esAdmin()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Solo el administrador puede dar de baja repartidores");
+        }
         Repartidor repartidor = cargarConPermisos(id);
         repartidor.setEstado(EstadoRepartidor.INACTIVO);
         repartidor.setGpsActivo(false);
+        int tv = repartidor.getTokenVersion() != null ? repartidor.getTokenVersion() : 0;
+        repartidor.setTokenVersion(tv + 1);
         repartidorRepository.save(repartidor);
+        fcmService.desactivarToken(repartidor.getId(), null);
     }
 
     private Repartidor cargarConPermisos(Long id) {
@@ -148,42 +227,47 @@ public class RepartidorService {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "No tienes permisos para acceder a otro repartidor");
             }
-            return repartidor;
-        }
-
-        if (!currentUser.esAdmin()) {
-            Long empresaId = empresaPropiaId();
-            if (!repartidor.getEmpresa().getId().equals(empresaId)) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "No tienes permisos para acceder a este repartidor");
-            }
         }
 
         return repartidor;
     }
 
-    private Empresa resolverEmpresaParaCrear(Long empresaId) {
-        Empresa empresa = empresaRepository.findById(empresaId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Empresa no encontrada"));
+    private Set<Long> obtenerRepartidoresActivosDeEmpresa(Long empresaId) {
+        return pedidoRepository.findByEmpresaIdConRepartidor(empresaId).stream()
+                .filter(p -> p.getRepartidor() != null && esEstadoEntregaActiva(p.getEstado()))
+                .map(p -> p.getRepartidor().getId())
+                .collect(Collectors.toSet());
+    }
 
-        if (!currentUser.esAdmin()) {
-            Long propia = empresaPropiaId();
-            if (!empresa.getId().equals(propia)) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                        "Solo puedes crear repartidores en tu empresa");
-            }
-        }
-
-        return empresa;
+    private boolean esEstadoEntregaActiva(EstadoPedido estado) {
+        return estado == EstadoPedido.ACEPTADO
+                || estado == EstadoPedido.PREPARANDO
+                || estado == EstadoPedido.LISTO
+                || estado == EstadoPedido.EN_CAMINO;
     }
 
     private Long empresaPropiaId() {
         Usuario actual = currentUser.get();
-        return empresaRepository.findByUsuarioId(actual.getId())
+        Empresa empresa = empresaRepository.findByUsuarioId(actual.getId())
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Empresa no encontrada"))
-                .getId();
+                        HttpStatus.NOT_FOUND, "Empresa no encontrada"));
+        if (!Boolean.TRUE.equals(empresa.getActivo())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Tu empresa se encuentra pendiente de aprobación o desactivada");
+        }
+        return empresa.getId();
+    }
+
+    private String enmascararDni(String dni) {
+        if (dni == null || dni.isBlank()) {
+            return "****";
+        }
+        String limpio = dni.trim();
+        if (limpio.length() <= 4) {
+            return "****";
+        }
+        return "****" + limpio.substring(limpio.length() - 4);
     }
 
     public RepartidorResponse toResponse(Repartidor repartidor) {
@@ -200,7 +284,29 @@ public class RepartidorService {
                 repartidor.getUltimaLatitud(),
                 repartidor.getUltimaLongitud(),
                 repartidor.getUltimaUbicacionFecha(),
-                Boolean.TRUE.equals(repartidor.getGpsActivo())
+                Boolean.TRUE.equals(repartidor.getGpsActivo()),
+                Boolean.TRUE.equals(repartidor.getCambioPasswordObligatorio())
+        );
+    }
+
+    private RepartidorResponse toResponseParaEmpresa(
+            Repartidor repartidor,
+            boolean conEntregaActivaEnEmpresa) {
+        Empresa empresa = repartidor.getEmpresa();
+        return new RepartidorResponse(
+                repartidor.getId(),
+                empresa != null ? empresa.getId() : null,
+                empresa != null ? empresa.getNombreComercial() : null,
+                repartidor.getNombre(),
+                enmascararDni(repartidor.getDni()),
+                conEntregaActivaEnEmpresa ? repartidor.getTelefono() : null,
+                repartidor.getEstado().name(),
+                repartidor.getFechaRegistro(),
+                conEntregaActivaEnEmpresa ? repartidor.getUltimaLatitud() : null,
+                conEntregaActivaEnEmpresa ? repartidor.getUltimaLongitud() : null,
+                conEntregaActivaEnEmpresa ? repartidor.getUltimaUbicacionFecha() : null,
+                conEntregaActivaEnEmpresa && Boolean.TRUE.equals(repartidor.getGpsActivo()),
+                null
         );
     }
 }

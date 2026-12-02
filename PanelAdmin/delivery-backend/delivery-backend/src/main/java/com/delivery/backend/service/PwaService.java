@@ -1,5 +1,7 @@
 package com.delivery.backend.service;
 
+import com.delivery.backend.dto.CambiarPasswordPwaRequest;
+import com.delivery.backend.dto.PwaFcmTokenRequest;
 import com.delivery.backend.dto.PwaUbicacionRequest;
 import com.delivery.backend.dto.RepartidorLoginRequest;
 import com.delivery.backend.dto.RepartidorLoginResponse;
@@ -30,6 +32,7 @@ public class PwaService {
     private final UbicacionRepository ubicacionRepository;
     private final RepartidorService repartidorService;
     private final UbicacionService ubicacionService;
+    private final FcmService fcmService;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final CurrentUser currentUser;
@@ -39,6 +42,7 @@ public class PwaService {
                       UbicacionRepository ubicacionRepository,
                       RepartidorService repartidorService,
                       UbicacionService ubicacionService,
+                      FcmService fcmService,
                       PasswordEncoder passwordEncoder,
                       JwtService jwtService,
                       CurrentUser currentUser) {
@@ -47,6 +51,7 @@ public class PwaService {
         this.ubicacionRepository = ubicacionRepository;
         this.repartidorService = repartidorService;
         this.ubicacionService = ubicacionService;
+        this.fcmService = fcmService;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.currentUser = currentUser;
@@ -85,7 +90,7 @@ public class PwaService {
         if (autenticado.getEstado() == EstadoRepartidor.INACTIVO) {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
-                    "Tu cuenta de repartidor se encuentra inactiva"
+                    "Tu cuenta de repartidor se encuentra inactiva. Contacta al administrador."
             );
         }
 
@@ -102,6 +107,58 @@ public class PwaService {
                 token,
                 "Bearer",
                 repartidorService.toResponse(autenticado)
+        );
+    }
+
+    @Transactional
+    public RepartidorLoginResponse cambiarPassword(CambiarPasswordPwaRequest request) {
+        Repartidor actual = currentUser.getRepartidor();
+        Repartidor repartidor = repartidorRepository
+                .findByIdConEmpresa(actual.getId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Repartidor no encontrado"));
+
+        if (!verificarPassword(repartidor, request.passwordActual())) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "La contraseña actual es incorrecta"
+            );
+        }
+
+        String nueva = request.passwordNueva().trim();
+        if (nueva.length() < 8) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "La nueva contraseña debe tener al menos 8 caracteres"
+            );
+        }
+
+        if (repartidor.getDni() != null
+                && repartidor.getDni().equalsIgnoreCase(nueva)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Por seguridad, tu nueva contraseña no puede ser igual a tu número de DNI"
+            );
+        }
+
+        if (request.passwordActual().trim().equals(nueva)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "La nueva contraseña debe ser diferente a la contraseña actual"
+            );
+        }
+
+        int nextTv = (repartidor.getTokenVersion() != null ? repartidor.getTokenVersion() : 0) + 1;
+        repartidor.setPasswordHash(passwordEncoder.encode(nueva));
+        repartidor.setCambioPasswordObligatorio(false);
+        repartidor.setTokenVersion(nextTv);
+        repartidor = repartidorRepository.save(repartidor);
+
+        String nuevoToken = jwtService.generarTokenRepartidor(repartidor);
+        return new RepartidorLoginResponse(
+                nuevoToken,
+                "Bearer",
+                repartidorService.toResponse(repartidor)
         );
     }
 
@@ -122,7 +179,10 @@ public class PwaService {
                     .findByIdConEmpresa(repartidor.getId())
                     .orElse(repartidor);
             entidad.setGpsActivo(false);
+            int tv = entidad.getTokenVersion() != null ? entidad.getTokenVersion() : 0;
+            entidad.setTokenVersion(tv + 1);
             repartidorRepository.save(entidad);
+            fcmService.desactivarToken(entidad.getId(), null);
         }
     }
 
@@ -143,9 +203,6 @@ public class PwaService {
         repartidor.setGpsActivo(true);
         repartidor = repartidorRepository.save(repartidor);
 
-        // Si el repartidor tiene pedidos activos en curso (o indicó un pedidoId),
-        // registramos la coordenada también en la tabla `ubicaciones` para que el
-        // panel de seguimiento de la empresa dibuje el recorrido en tiempo real.
         List<Pedido> activos = pedidoRepository.findActivosPorRepartidor(repartidor.getId());
         if (request.pedidoId() != null) {
             Pedido especifico = activos.stream()
@@ -181,6 +238,18 @@ public class PwaService {
         return repartidorService.toResponse(repartidor);
     }
 
+    @Transactional
+    public void registrarFcmToken(PwaFcmTokenRequest request) {
+        Repartidor actual = currentUser.getRepartidor();
+        fcmService.registrarToken(actual.getId(), request.token(), request.dispositivo());
+    }
+
+    @Transactional
+    public void desactivarFcmToken(String token) {
+        Repartidor actual = currentUser.getRepartidor();
+        fcmService.desactivarToken(actual.getId(), token);
+    }
+
     private void guardarPuntoUbicacion(
             Repartidor repartidor,
             Pedido pedido,
@@ -200,9 +269,10 @@ public class PwaService {
         if (hash != null && !hash.isBlank()) {
             return passwordEncoder.matches(rawPassword, hash);
         }
-        // Si fue creado antes de V5 sin passwordHash, su contraseña inicial es su DNI
+        // Si fue creado antes de V5 sin passwordHash, su contraseña inicial es su DNI y se exige cambio
         if (repartidor.getDni() != null && repartidor.getDni().equals(rawPassword.trim())) {
             repartidor.setPasswordHash(passwordEncoder.encode(rawPassword.trim()));
+            repartidor.setCambioPasswordObligatorio(true);
             repartidorRepository.save(repartidor);
             return true;
         }

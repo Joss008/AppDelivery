@@ -28,13 +28,17 @@ export function AppRouter() {
           <Route element={<AppLayout />}>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/empresas" element={<EmpresasPage />} />
-            <Route path="/repartidores" element={<RepartidoresPage />} />
-            <Route path="/pedidos" element={<PedidosPage />} />
-            <Route path="/seguimiento" element={<SeguimientoPage />} />
             <Route path="/reclamos" element={<ReclamosPage />} />
+
+            {/* Rutas exclusivas de EMPRESA */}
+            <Route element={<ProtectedRoute allowedRoles={['EMPRESA']} />}>
+              <Route path="/pedidos" element={<PedidosPage />} />
+              <Route path="/seguimiento" element={<SeguimientoPage />} />
+            </Route>
 
             {/* Rutas exclusivas de ADMIN */}
             <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
+              <Route path="/repartidores" element={<RepartidoresPage />} />
               <Route path="/alertas" element={<AlertasPage />} />
               <Route path="/auditoria" element={<AuditoriaPage />} />
             </Route>

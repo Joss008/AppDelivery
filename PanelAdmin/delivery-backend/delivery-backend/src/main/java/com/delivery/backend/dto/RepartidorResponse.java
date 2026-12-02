@@ -15,6 +15,7 @@ public record RepartidorResponse(
         BigDecimal ultimaLatitud,
         BigDecimal ultimaLongitud,
         LocalDateTime ultimaUbicacionFecha,
-        Boolean gpsActivo
+        Boolean gpsActivo,
+        Boolean cambioPasswordObligatorio
 ) {
 }
