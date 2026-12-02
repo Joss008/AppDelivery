@@ -81,13 +81,6 @@ ALTER TABLE reclamos ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
-    IF EXISTS (
-        SELECT 1 FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name = 'flyway_schema_history'
-    ) THEN
-        EXECUTE 'ALTER TABLE public.flyway_schema_history ENABLE ROW LEVEL SECURITY';
-    END IF;
-
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
         EXECUTE 'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon';
         EXECUTE 'REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon';
